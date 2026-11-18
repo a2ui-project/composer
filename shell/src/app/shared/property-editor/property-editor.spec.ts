@@ -241,6 +241,20 @@ describe('PropertyEditor Component', () => {
     expect(await harness.getPropertyControlKind('style')).toBe('json');
   });
 
+  it('prefers mergedActiveCatalog over activeCatalog so secondary multi-catalog components resolve schemas', async () => {
+    catalogManagementMock.activeCatalog.set(basicCatalog);
+    catalogManagementMock.mergedActiveCatalog.set(jsonCatalog);
+    fixture.componentRef.setInput('component', {
+      id: 'box-secondary',
+      component: 'StyledBox',
+      style: {padding: 8},
+    });
+    fixture.detectChanges();
+
+    expect(await harness.getPropertyNames()).toEqual(['style', 'weight']);
+    expect(await harness.getPropertyControlKind('style')).toBe('json');
+  });
+
   it('blocks property edits when disabled input is true', async () => {
     const componentChanges: Array<Record<string, unknown>> = [];
     fixture.componentInstance.componentChange.subscribe(comp => componentChanges.push(comp));
