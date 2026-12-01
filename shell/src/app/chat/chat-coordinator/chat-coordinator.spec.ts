@@ -15,15 +15,25 @@
  * limitations under the License.
  */
 
-import {ThemePreference} from 'a2ui-bridge';
+import {ThemePreference, type A2uiProtocolVersion} from 'a2ui-bridge';
 import {TestBed} from '@angular/core/testing';
-import {createEnvironmentInjector, EnvironmentInjector, signal} from '@angular/core';
+import {
+  createEnvironmentInjector,
+  EnvironmentInjector,
+  signal,
+  type WritableSignal,
+} from '@angular/core';
 import {describe, it, expect, beforeEach, vi} from 'vitest';
 import {RendererSelection} from '../renderer-selection/renderer-selection';
 import {RendererTool} from '../renderer-selection/renderer-tool';
 import {ChatCoordinator} from './chat-coordinator';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
-import {Catalog} from '../../storage/models/catalog-storage.model';
+import {
+  createFakeCatalogManagement,
+  type FakeCatalogManagement,
+} from '../../storage/catalog-management/testing/catalog-management-fake';
+import {CAR_BOOKING} from '../chat-service/initial-draft';
+import {Catalog, CatalogJson} from '../../storage/models/catalog-storage.model';
 import {ChatState, LlmLogEntry, LlmLogType} from '../chat-state/chat-state';
 import {
   AppConfigProvider,
@@ -44,10 +54,6 @@ import {
 import {PipelineStatus} from '../pipeline-status/pipeline-status';
 import {PromptTurnType, UsageTrackingService} from '../../usage-tracking/usage-tracking.service';
 import {NoopUsageTrackingService} from '../../usage-tracking/noop-usage-tracking.service';
-
-class MockCatalogManagement {
-  readonly activeCatalog = signal<Catalog | null>(null);
-}
 
 class MockAppConfigProvider {
   readonly rendererUrl = signal<string>('http://localhost:4200/preview');
@@ -249,7 +255,10 @@ class MockLlmClient {
 describe('ChatCoordinator Pipeline & State Integration', () => {
   let service: ChatCoordinator;
   let chatStateMock: MockChatState;
-  let catalogManagementMock: MockCatalogManagement;
+  let activeCatalogSignal: WritableSignal<Catalog | null>;
+  let activeCatalogsSignal: WritableSignal<CatalogJson[]>;
+  let activeProtocolVersionSignal: WritableSignal<A2uiProtocolVersion>;
+  let catalogManagementMock: FakeCatalogManagement;
   let configProviderMock: MockAppConfigProvider;
   let stateSyncMock: MockStateSync;
   let llmClientMock: MockLlmClient;
@@ -274,6 +283,14 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
       rendererUrl: 'samples/react-slack-catalog/',
       readOnly: true,
     });
+    activeCatalogSignal = signal<Catalog | null>(null);
+    activeCatalogsSignal = signal<CatalogJson[]>([]);
+    activeProtocolVersionSignal = signal<A2uiProtocolVersion>('v0.9');
+    catalogManagementMock = createFakeCatalogManagement({
+      activeCatalog: activeCatalogSignal,
+      activeCatalogs: activeCatalogsSignal,
+      activeProtocolVersion: activeProtocolVersionSignal,
+    });
     TestBed.configureTestingModule({
       providers: [
         ChatCoordinator,
@@ -282,7 +299,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
         {provide: ChatState, useClass: MockChatState},
         {
           provide: CatalogManagement,
-          useClass: MockCatalogManagement,
+          useValue: catalogManagementMock,
         },
         {provide: AppConfigProvider, useClass: MockAppConfigProvider},
         {provide: StateSync, useClass: MockStateSync},
@@ -293,7 +310,6 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
 
     service = TestBed.inject(ChatCoordinator);
     chatStateMock = TestBed.inject(ChatState) as unknown as MockChatState;
-    catalogManagementMock = TestBed.inject(CatalogManagement) as unknown as MockCatalogManagement;
     configProviderMock = TestBed.inject(AppConfigProvider) as unknown as MockAppConfigProvider;
     stateSyncMock = TestBed.inject(StateSync) as unknown as MockStateSync;
     llmClientMock = TestBed.inject(LlmClient) as unknown as MockLlmClient;
@@ -312,7 +328,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
   }
 
   it('switches renderers for a tool call and regenerates the same request with the new catalog', async () => {
-    catalogManagementMock.activeCatalog.set({
+    activeCatalogSignal.set({
       catalogId: 'basic',
       components: {Text: {type: 'object'}},
     });
@@ -323,7 +339,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
       TestBed.tick();
       changed.resolve();
       await ready.promise;
-      catalogManagementMock.activeCatalog.set({
+      activeCatalogSignal.set({
         catalogId: 'slack-catalog',
         components: {Text: {type: 'object'}},
       });
@@ -529,7 +545,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
   });
 
   it('returns default instructions fallback prompt on empty catalog', () => {
-    catalogManagementMock.activeCatalog.set(null);
+    activeCatalogSignal.set(null);
     const prompt = service.systemPrompt();
 
     expect(prompt).toContain(
@@ -551,7 +567,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
       },
     };
 
-    catalogManagementMock.activeCatalog.set(customCatalog);
+    activeCatalogSignal.set(customCatalog);
     const prompt = service.systemPrompt();
 
     expect(prompt).toContain('A2UI Generation Expert');
@@ -570,7 +586,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
       components: {},
     };
 
-    catalogManagementMock.activeCatalog.set(emptyCatalog);
+    activeCatalogSignal.set(emptyCatalog);
     const prompt = service.systemPrompt();
 
     expect(prompt).toContain('"Empty Catalog"');
@@ -579,7 +595,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
 
   describe('Multimodal Guidelines Conditional Injection', () => {
     beforeEach(() => {
-      catalogManagementMock.activeCatalog.set({
+      activeCatalogSignal.set({
         catalogId: 'basic',
         components: {Text: {}},
       });
@@ -930,7 +946,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
     });
 
     // We also mock dynamic components so that 'Text' passes catalog validation
-    catalogManagementMock.activeCatalog.set({
+    activeCatalogSignal.set({
       catalogId: 'basic',
       components: {
         Text: {name: 'Text'},
@@ -963,7 +979,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
       return {contentStream, complete: Promise.resolve(legacyRawOutput)};
     });
 
-    catalogManagementMock.activeCatalog.set({
+    activeCatalogSignal.set({
       catalogId: 'test',
       components: {
         TextField: {},
@@ -1001,7 +1017,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
     });
 
     // Active catalog registers standard element mapping targets
-    catalogManagementMock.activeCatalog.set({
+    activeCatalogSignal.set({
       catalogId: 'test',
       components: {
         TextField: {},
@@ -1355,7 +1371,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
       return {contentStream, complete: Promise.resolve(invalidEnvelopeJsonl)};
     });
 
-    catalogManagementMock.activeCatalog.set({
+    activeCatalogSignal.set({
       catalogId: 'test',
       components: {},
     });
@@ -1377,7 +1393,7 @@ describe('ChatCoordinator Pipeline & State Integration', () => {
 
   describe('Parsing and Cleanup', () => {
     it('cleans raw LLM text (markdown fences, thought tags) and sets HEALING status', async () => {
-      catalogManagementMock.activeCatalog.set({catalogId: 'test', components: {TextField: {}}});
+      activeCatalogSignal.set({catalogId: 'test', components: {TextField: {}}});
 
       const rawText = `
 <thinking>
@@ -1423,7 +1439,7 @@ I should generate a text field.
     });
 
     it('handles empty LLM response as conversational and aborts layout commit', async () => {
-      catalogManagementMock.activeCatalog.set({catalogId: 'test', components: {}});
+      activeCatalogSignal.set({catalogId: 'test', components: {}});
       const rawText = `
 <thinking>
 I have no idea what to do, I'll output nothing.
@@ -1447,7 +1463,7 @@ I have no idea what to do, I'll output nothing.
     });
 
     it('detects unparseable layout outputs, sets IDLE status, and records diagnostic error', async () => {
-      catalogManagementMock.activeCatalog.set({catalogId: 'test', components: {}});
+      activeCatalogSignal.set({catalogId: 'test', components: {}});
       const rawText = `
 <thinking>
 I'll output bad JSON.
@@ -1905,7 +1921,7 @@ I'll output bad JSON.
     });
 
     it('excludes cancelled turns (*You stopped this response.*) and their preceding user messages/attachments from subsequent LLM requests', async () => {
-      catalogManagementMock.activeCatalog.set({
+      activeCatalogSignal.set({
         catalogId: 'basic',
         components: {Text: {}},
       });
@@ -1987,7 +2003,7 @@ I'll output bad JSON.
     });
 
     it('excludes MODEL turns with parseError and their preceding USER prompt and image attachments from context and systemPrompt()', async () => {
-      catalogManagementMock.activeCatalog.set({
+      activeCatalogSignal.set({
         catalogId: 'basic',
         components: {Text: {}},
       });
@@ -2213,6 +2229,637 @@ I'll output bad JSON.
           originalPrompt: 'Later failed prompt',
         }),
       );
+    });
+  });
+
+  describe('Multi-Catalog & v1.0 Validation', () => {
+    const getMerged = () =>
+      (service as unknown as {mergedActiveCatalog: () => Catalog | null}).mergedActiveCatalog();
+
+    it('merges component schemas and function schemas across activeCatalogs falling back to activeCatalog', () => {
+      activeCatalogSignal.set({
+        catalogId: 'primary-cat',
+        components: {PrimaryWidget: {type: 'object'}},
+        functions: {primaryFn: {description: 'primary'}},
+      });
+
+      activeCatalogsSignal.set([
+        {
+          catalogId: 'primary-cat',
+          components: {PrimaryWidget: {type: 'object'}},
+          functions: {primaryFn: {description: 'primary'}},
+        },
+        {
+          catalogId: 'secondary-mcp',
+          components: {SecondaryWidget: {type: 'object'}},
+          functions: {searchTool: {description: 'search tool'}},
+        },
+      ]);
+
+      const merged = getMerged();
+      expect(merged).not.toBeNull();
+      expect(merged?.catalogId).toBe('primary-cat');
+      expect(merged?.components).toHaveProperty('PrimaryWidget');
+      expect(merged?.components).toHaveProperty('SecondaryWidget');
+      expect(merged?.functions).toHaveProperty('primaryFn');
+      expect(merged?.functions).toHaveProperty('searchTool');
+    });
+
+    it('falls back cleanly to activeCatalog when activeCatalogs is empty', () => {
+      activeCatalogsSignal.set([]);
+      activeCatalogSignal.set({
+        catalogId: 'fallback-cat',
+        components: {FallbackWidget: {}},
+        functions: {},
+      });
+
+      const merged = getMerged();
+      expect(merged).not.toBeNull();
+      expect(merged?.catalogId).toBe('fallback-cat');
+      expect(merged?.components).toHaveProperty('FallbackWidget');
+    });
+
+    it('heals and validates components registered only in secondary catalog', async () => {
+      activeProtocolVersionSignal.set('v1.0');
+      activeCatalogsSignal.set([
+        {catalogId: 'main-cat', components: {Text: {}}, functions: {}},
+        {catalogId: 'mcp-cat', components: {ToolResultViewer: {}}, functions: {search: {}}},
+      ]);
+
+      const v10Response =
+        '{"version": "1.0", "createSurface": {"surfaceId": "tool-surf", "components": [{"name": "toolresultviewer", "id": "tr1"}]}}';
+
+      llmClientMock.chatStream = vi.fn(async (): Promise<LlmStreamResponse> => {
+        const contentStream = createMockStream([v10Response]);
+        return {contentStream, complete: Promise.resolve(v10Response)};
+      });
+
+      await service.submitPrompt('Render secondary catalog widget');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
+      const history = chatStateMock.chatHistory();
+      const lastMsg = history[history.length - 1];
+      expect(lastMsg.role).toBe(MessageRole.MODEL);
+      expect(lastMsg.componentCount).toBe(1);
+      expect(lastMsg.content).toContain('"component":"ToolResultViewer"');
+    });
+
+    it('recognizes single-message createSurface with inline components as creating and populating surfaceId in v1.0', async () => {
+      activeProtocolVersionSignal.set('v1.0');
+      activeCatalogSignal.set({
+        catalogId: 'test-cat',
+        components: {Text: {}, Button: {}},
+      });
+
+      const v10InlinePayload =
+        '{"version": "1.0", "createSurface": {"surfaceId": "v1-card", "components": [{"component": "Text", "id": "t1"}, {"component": "Button", "id": "b1"}]}}';
+
+      llmClientMock.chatStream = vi.fn(async (): Promise<LlmStreamResponse> => {
+        const contentStream = createMockStream([v10InlinePayload]);
+        return {contentStream, complete: Promise.resolve(v10InlinePayload)};
+      });
+
+      await service.submitPrompt('Create v1.0 card');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
+      const history = chatStateMock.chatHistory();
+      const lastMsg = history[history.length - 1];
+      expect(lastMsg.role).toBe(MessageRole.MODEL);
+      expect(lastMsg.componentCount).toBe(2);
+      expect(stateSyncMock.commitLayoutFromLlm).toHaveBeenCalled();
+    });
+
+    it('validates callRendererFunction surfaceId and rejects unknown surfaceId', async () => {
+      activeProtocolVersionSignal.set('v1.0');
+      activeCatalogSignal.set({catalogId: 'test-cat', components: {}});
+
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([{version: '1.0', createSurface: {surfaceId: 'known-surface'}}]),
+      );
+
+      const invalidCrfPayload =
+        '{"version": "1.0", "callRendererFunction": {"surfaceId": "nonexistent-surface", "functionCallId": "c1", "callFunction": {"catalogId": "test", "call": "fn"}}}';
+
+      llmClientMock.chatStream = vi.fn(async (): Promise<LlmStreamResponse> => {
+        const contentStream = createMockStream([invalidCrfPayload]);
+        return {contentStream, complete: Promise.resolve(invalidCrfPayload)};
+      });
+
+      await service.submitPrompt('Execute invalid function call');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.FAILED);
+      const history = chatStateMock.chatHistory();
+      const errorMsg = history[history.length - 1];
+      expect(errorMsg.role).toBe(MessageRole.ERROR);
+      expect(errorMsg.errorDetails).toContain('Surface validation failed');
+      expect(errorMsg.errorDetails).toContain('nonexistent-surface');
+    });
+
+    it('accepts callRendererFunction targeting an active surface or with omitted surfaceId', async () => {
+      activeProtocolVersionSignal.set('v1.0');
+      activeCatalogSignal.set({catalogId: 'test-cat', components: {}});
+
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([{version: '1.0', createSurface: {surfaceId: 'known-surface'}}]),
+      );
+
+      const validCrfPayload =
+        '{"version": "1.0", "callRendererFunction": {"surfaceId": "known-surface", "functionCallId": "c1", "callFunction": {"catalogId": "test", "call": "fn"}}}\n' +
+        '{"version": "1.0", "callRendererFunction": {"surfaceId": "known-surface", "functionCallId": "c2", "callFunction": {"catalogId": "test", "call": "rootFn"}}}';
+
+      llmClientMock.chatStream = vi.fn(async (): Promise<LlmStreamResponse> => {
+        const contentStream = createMockStream([validCrfPayload]);
+        return {contentStream, complete: Promise.resolve(validCrfPayload)};
+      });
+
+      await service.submitPrompt('Execute valid function calls');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
+      const history = chatStateMock.chatHistory();
+      const lastMsg = history[history.length - 1];
+      expect(lastMsg.role).toBe(MessageRole.MODEL);
+    });
+
+    it('heals missing createSurface.catalogId from mergedActiveCatalog() in v1.0', async () => {
+      activeProtocolVersionSignal.set('v1.0');
+      activeCatalogSignal.set({
+        catalogId: 'auto.healed.catalog',
+        components: {Card: {}},
+      });
+
+      const payload =
+        '{"version": "1.0", "createSurface": {"surfaceId": "card-surf", "components": [{"component": "Card", "id": "c1"}]}}';
+
+      llmClientMock.chatStream = vi.fn(async (): Promise<LlmStreamResponse> => {
+        const contentStream = createMockStream([payload]);
+        return {contentStream, complete: Promise.resolve(payload)};
+      });
+
+      await service.submitPrompt('Create card without catalogId');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
+      expect(stateSyncMock.commitLayoutFromLlm).toHaveBeenCalled();
+      const committedText = vi.mocked(stateSyncMock.commitLayoutFromLlm).mock.calls[0][0];
+      expect(committedText).toContain('"catalogId": "auto.healed.catalog"');
+    });
+
+    it('fails outgoing validation when createSurface has invalid empty catalogId', async () => {
+      activeProtocolVersionSignal.set('v1.0');
+      activeCatalogSignal.set(null);
+      activeCatalogsSignal.set([]);
+
+      const payload =
+        '{"version": "1.0", "createSurface": {"surfaceId": "orphan-surf", "catalogId": "", "components": [{"component": "Card", "id": "c1"}]}}';
+
+      llmClientMock.chatStream = vi.fn(async (): Promise<LlmStreamResponse> => {
+        const contentStream = createMockStream([payload]);
+        return {contentStream, complete: Promise.resolve(payload)};
+      });
+
+      await service.submitPrompt('Create orphan surface');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.FAILED);
+      const history = chatStateMock.chatHistory();
+      const errorMsg = history[history.length - 1];
+      expect(errorMsg.role).toBe(MessageRole.ERROR);
+      expect(errorMsg.errorDetails).toContain('catalogId must be a non-empty string when provided');
+    });
+
+    it('normalizes shorthand callRendererFunction with { call, args } into canonical callFunction', async () => {
+      activeProtocolVersionSignal.set('v1.0');
+      activeCatalogSignal.set({
+        catalogId: 'tools.catalog',
+        components: {},
+      });
+
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([
+          {
+            version: '1.0',
+            createSurface: {surfaceId: 'tools-surface', catalogId: 'tools.catalog'},
+          },
+        ]),
+      );
+
+      const payload =
+        '{"version": "1.0", "callRendererFunction": {"surfaceId": "tools-surface", "functionCallId": "call-42", "call": "exportReport", "args": {"format": "pdf"}}}';
+
+      llmClientMock.chatStream = vi.fn(async (): Promise<LlmStreamResponse> => {
+        const contentStream = createMockStream([payload]);
+        return {contentStream, complete: Promise.resolve(payload)};
+      });
+
+      await service.submitPrompt('Run shorthand exportReport');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
+      expect(stateSyncMock.commitLayoutFromLlm).toHaveBeenCalled();
+      const committedText = vi.mocked(stateSyncMock.commitLayoutFromLlm).mock.calls[0][0];
+      expect(committedText).toContain('"@call": "exportReport"');
+      expect(committedText).toContain('"catalogId": "tools.catalog"');
+      expect(committedText).not.toContain('"call": "exportReport"');
+    });
+
+    it('rejects callRendererFunction targeting a surface that was deleted in the same payload batch', async () => {
+      activeProtocolVersionSignal.set('v1.0');
+      activeCatalogSignal.set({catalogId: 'test-cat', components: {}});
+
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([
+          {
+            version: '1.0',
+            createSurface: {surfaceId: 'surf-to-delete', catalogId: 'test-cat'},
+          },
+        ]),
+      );
+
+      const deleteThenCallPayload =
+        '{"version": "1.0", "deleteSurface": {"surfaceId": "surf-to-delete"}}\n' +
+        '{"version": "1.0", "callRendererFunction": {"surfaceId": "surf-to-delete", "functionCallId": "c1", "callFunction": {"catalogId": "test-cat", "@call": "refresh"}}}';
+
+      llmClientMock.chatStream = vi.fn(async (): Promise<LlmStreamResponse> => {
+        const contentStream = createMockStream([deleteThenCallPayload]);
+        return {contentStream, complete: Promise.resolve(deleteThenCallPayload)};
+      });
+
+      await service.submitPrompt('Delete surface then call function on it');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.FAILED);
+      const history = chatStateMock.chatHistory();
+      const errorMsg = history[history.length - 1];
+      expect(errorMsg.role).toBe(MessageRole.ERROR);
+      expect(errorMsg.errorDetails).toContain('Surface validation failed');
+      expect(errorMsg.errorDetails).toContain('surf-to-delete');
+    });
+  });
+
+  describe('per-turn protocol version decision', () => {
+    const v10Catalog: CatalogJson = {
+      $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+      protocolVersion: '1.0',
+      components: {Text: {type: 'object'}},
+    };
+    const v09Catalog: CatalogJson = {
+      catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+      protocolVersion: '0.9',
+      components: {Text: {type: 'object'}},
+    };
+
+    function configureDualRenderer() {
+      activeCatalogSignal.set(v10Catalog);
+      activeCatalogsSignal.set([v10Catalog, v09Catalog]);
+      activeProtocolVersionSignal.set('v1.0');
+    }
+
+    function configureV10OnlyRenderer() {
+      activeCatalogSignal.set(v10Catalog);
+      activeCatalogsSignal.set([v10Catalog]);
+      activeProtocolVersionSignal.set('v1.0');
+    }
+
+    it('defaults from-scratch prompts on a dual renderer to v1.0', async () => {
+      configureDualRenderer();
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([{createSurface: {surfaceId: 'main', catalogId: v09Catalog.catalogId}}]),
+      );
+      const v10Response =
+        '{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Text","text":"Hi"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v10Response]),
+        complete: Promise.resolve(v10Response),
+      }));
+
+      await service.submitPrompt('Build a login form');
+
+      const [messages] = llmClientMock.chatStream.mock.calls[0];
+      expect(messages[0].content).toContain(v10Catalog['$id']);
+      expect(messages[0].content).not.toContain(v09Catalog.catalogId);
+      expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
+    });
+
+    it('honors an explicit v0.9 ask from scratch on a dual renderer', async () => {
+      configureDualRenderer();
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([{createSurface: {surfaceId: 'main', catalogId: v09Catalog.catalogId}}]),
+      );
+      const v09Response =
+        '{"createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/basic_catalog.json"}}\n' +
+        '{"updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Text","text":"v0.9"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v09Response]),
+        complete: Promise.resolve(v09Response),
+      }));
+
+      await service.submitPrompt('Build a v0.9 login form');
+
+      const [messages] = llmClientMock.chatStream.mock.calls[0];
+      expect(messages[0].content).toContain(v09Catalog.catalogId);
+      expect(messages[0].content).not.toContain(v10Catalog['$id']);
+      expect(stateSyncMock.commitLayoutFromLlm).toHaveBeenCalledOnce();
+      expect(stateSyncMock.activeDraft()).toContain('"v0.9"');
+    });
+
+    it('keeps v0.9 when editing an existing v0.9 draft on a dual renderer', async () => {
+      configureDualRenderer();
+      stateSyncMock.activeDraftSignal.set(CAR_BOOKING);
+      const v09Patch =
+        '{"updateComponents":{"surfaceId":"booking-card","components":[{"id":"title","component":"Text","text":"Updated"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v09Patch]),
+        complete: Promise.resolve(v09Patch),
+      }));
+
+      await service.submitPrompt('Update the card heading');
+
+      const [messages] = llmClientMock.chatStream.mock.calls[0];
+      expect(messages[0].content).toContain(v09Catalog.catalogId);
+      expect(messages[0].content).not.toContain(v10Catalog['$id']);
+    });
+
+    it('replaces the draft when the user explicitly requests a different supported version (A2)', async () => {
+      configureDualRenderer();
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 'main',
+              catalogId: v10Catalog['$id'],
+              components: [
+                {id: 'old-only', component: 'Text', text: 'Old v1.0'},
+                {id: 'root', component: 'Text', text: 'Keep'},
+              ],
+            },
+          },
+        ]),
+      );
+      const v09Replacement =
+        '{"createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/basic_catalog.json"}}\n' +
+        '{"updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"Text","text":"New v0.9"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v09Replacement]),
+        complete: Promise.resolve(v09Replacement),
+      }));
+
+      await service.submitPrompt('Rebuild this in v0.9');
+
+      const [messages] = llmClientMock.chatStream.mock.calls[0];
+      expect(messages[0].content).toContain(v09Catalog.catalogId);
+      expect(stateSyncMock.activeDraft()).not.toContain('old-only');
+      expect(stateSyncMock.activeDraft()).toContain('New v0.9');
+    });
+
+    it('silently falls back to renderer default and replaces when draft version is unsupported (A3)', async () => {
+      configureV10OnlyRenderer();
+      stateSyncMock.activeDraftSignal.set(CAR_BOOKING);
+      const v10Replacement =
+        '{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Text","text":"Replaced in v1.0"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v10Replacement]),
+        complete: Promise.resolve(v10Replacement),
+      }));
+
+      await service.submitPrompt('Add a submit button');
+
+      const [messages] = llmClientMock.chatStream.mock.calls[0];
+      expect(messages[0].content).toContain(v10Catalog['$id']);
+      expect(stateSyncMock.activeDraft()).toContain('Replaced in v1.0');
+      expect(stateSyncMock.activeDraft()).not.toContain('Car Rental');
+      const modelMessages = chatStateMock.chatHistory().filter(m => m.role === MessageRole.MODEL);
+      expect(modelMessages.some(m => m.content.includes('supports A2UI'))).toBe(false);
+    });
+
+    it('refuses an explicit unsupported version request without calling the LLM', async () => {
+      configureV10OnlyRenderer();
+      llmClientMock.chatStream.mockClear();
+
+      await service.submitPrompt('Build a v0.9 form');
+
+      expect(llmClientMock.chatStream).not.toHaveBeenCalled();
+      expect(service.pipelineStatus()).toBe(PipelineStatus.IDLE);
+      const history = chatStateMock.chatHistory();
+      expect(history[history.length - 1]).toMatchObject({
+        role: MessageRole.MODEL,
+        content:
+          "The selected renderer supports A2UI v1.0 only, so I can't generate v0.9 for it. Ask again without a version, or select a renderer that supports v0.9.",
+      });
+    });
+
+    it('re-decides generation version after a switchRenderer tool call changes protocol support', async () => {
+      configureDualRenderer();
+      stateSyncMock.activeDraftSignal.set(CAR_BOOKING);
+      const slackV10Catalog: CatalogJson = {
+        $id: 'slack-v10-catalog',
+        protocolVersion: '1.0',
+        components: {SlackSection: {type: 'object'}},
+      };
+      rendererSelection.selectRenderer.mockImplementation(async () => {
+        activeCatalogSignal.set(slackV10Catalog);
+        activeCatalogsSignal.set([slackV10Catalog]);
+        activeProtocolVersionSignal.set('v1.0');
+      });
+      const v10SlackPayload =
+        '{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"slack-v10-catalog","components":[{"id":"root","component":"SlackSection"}]}}';
+      llmClientMock.chatStream = vi
+        .fn()
+        .mockResolvedValueOnce(toolStream())
+        .mockResolvedValueOnce({
+          contentStream: createMockStream([v10SlackPayload]),
+          complete: Promise.resolve(v10SlackPayload),
+        });
+
+      await service.submitPrompt('Send this to Slack');
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(2);
+      const [secondCallMessages] = llmClientMock.chatStream.mock.calls[1];
+      expect(secondCallMessages[0].content).toContain('slack-v10-catalog');
+      expect(secondCallMessages[0].content).toContain(
+        'emit a single complete createSurface message with inline components and dataModel',
+      );
+      expect(secondCallMessages[0].content).not.toContain(
+        'createSurface/updateComponents/updateDataModel',
+      );
+      expect(secondCallMessages[0].content).not.toContain('IMPORTANT: Replace the current UI');
+      expect(stateSyncMock.activeDraft()).toContain('SlackSection');
+      expect(stateSyncMock.activeDraft()).not.toContain('Car Rental');
+    });
+
+    it('keeps edited v1.0 layout snapshot and uses v0.9 switch suffix when switching to a v0.9-only renderer (T5, T10)', async () => {
+      configureDualRenderer();
+      const editedV10Draft = JSON.stringify([
+        {
+          version: '1.0',
+          createSurface: {
+            surfaceId: 'edited-v10',
+            catalogId: v10Catalog['$id'],
+            components: [{id: 'root', component: 'Text', text: 'User Edited v1.0'}],
+          },
+        },
+      ]);
+      stateSyncMock.activeDraftSignal.set(editedV10Draft);
+      stateSyncMock.hasEditedDraft.mockReturnValue(true);
+      chatStateMock.setChatHistory([
+        {role: MessageRole.USER, content: editedV10Draft, isSnapshot: true},
+      ]);
+
+      const slackV09Catalog: CatalogJson = {
+        catalogId: 'slack-v09-catalog',
+        protocolVersion: '0.9',
+        components: {SlackSection: {type: 'object'}},
+      };
+      rendererSelection.selectRenderer.mockImplementation(async () => {
+        activeCatalogSignal.set(slackV09Catalog);
+        activeCatalogsSignal.set([slackV09Catalog]);
+        activeProtocolVersionSignal.set('v0.9');
+        configProviderMock.rendererUrl.set('samples/react-slack-catalog/');
+      });
+      const v09SlackPayload =
+        '{"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"slack-v09-catalog"}}\n' +
+        '{"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"SlackSection"}]}}';
+      llmClientMock.chatStream = vi
+        .fn()
+        .mockResolvedValueOnce(toolStream())
+        .mockResolvedValueOnce({
+          contentStream: createMockStream([v09SlackPayload]),
+          complete: Promise.resolve(v09SlackPayload),
+        });
+
+      await service.submitPrompt('Send this to Slack');
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(2);
+      const [secondCallMessages] = llmClientMock.chatStream.mock.calls[1];
+      expect(secondCallMessages[0].content).toContain('slack-v09-catalog');
+      expect(secondCallMessages[0].content).toContain(
+        'emit a complete createSurface/updateComponents/updateDataModel sequence',
+      );
+      expect(secondCallMessages[0].content).not.toContain('IMPORTANT: Replace the current UI');
+      expect(secondCallMessages.some(m => m.content === editedV10Draft)).toBe(true);
+    });
+
+    it('keeps local unsupported-version refusals visible in chatHistory while excluding them from later LLM requests', async () => {
+      configureV10OnlyRenderer();
+      await service.submitPrompt('Build a v0.9 form');
+
+      const v10Response =
+        '{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Text","text":"Hi"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v10Response]),
+        complete: Promise.resolve(v10Response),
+      }));
+
+      await service.submitPrompt('Build a login form');
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(1);
+      const [nextMessages] = llmClientMock.chatStream.mock.calls[0];
+      expect(nextMessages.some(m => m.content === 'Build a v0.9 form')).toBe(false);
+      expect(nextMessages.some(m => m.content.includes('supports A2UI v1.0 only'))).toBe(false);
+      expect(nextMessages.some(m => m.content === 'Build a login form')).toBe(true);
+
+      const history = chatStateMock.chatHistory();
+      expect(history.some(m => m.content === 'Build a v0.9 form')).toBe(true);
+      expect(history.some(m => m.content.includes('supports A2UI v1.0 only'))).toBe(true);
+    });
+
+    it('excludes switchRenderer unsupported-version refusal pairs from later LLM requests while keeping them in chatHistory', async () => {
+      configureDualRenderer();
+      rendererSelection.selectRenderer.mockImplementation(async () => {
+        activeCatalogSignal.set(v10Catalog);
+        activeCatalogsSignal.set([v10Catalog]);
+        activeProtocolVersionSignal.set('v1.0');
+        configProviderMock.rendererUrl.set('samples/react-slack-catalog/');
+      });
+      const v10Response =
+        '{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Text","text":"Hi"}]}}';
+      llmClientMock.chatStream = vi
+        .fn()
+        .mockResolvedValueOnce(toolStream())
+        .mockResolvedValueOnce({
+          contentStream: createMockStream([v10Response]),
+          complete: Promise.resolve(v10Response),
+        });
+
+      await service.submitPrompt('Make a v0.9 card on the target renderer');
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(1);
+      expect(
+        chatStateMock.chatHistory().some(m => m.content.includes('supports A2UI v1.0 only')),
+      ).toBe(true);
+
+      await service.submitPrompt('Build a login form');
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(2);
+      const [followUpMessages] = llmClientMock.chatStream.mock.calls[1];
+      expect(
+        followUpMessages.some(m => m.content === 'Make a v0.9 card on the target renderer'),
+      ).toBe(false);
+      expect(followUpMessages.some(m => m.content.includes('supports A2UI v1.0 only'))).toBe(false);
+      expect(followUpMessages.some(m => m.content === 'Build a login form')).toBe(true);
+
+      const history = chatStateMock.chatHistory();
+      expect(history.some(m => m.content === 'Make a v0.9 card on the target renderer')).toBe(true);
+      expect(history.some(m => m.content.includes('supports A2UI v1.0 only'))).toBe(true);
+    });
+
+    it('validates and heals non-default v0.9 LLM output against v0.9 catalogs instead of default v1.0 catalogs (I3)', async () => {
+      const v10TextOnly: CatalogJson = {
+        $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        protocolVersion: '1.0',
+        components: {Text: {type: 'object', properties: {text: {type: 'string'}}}},
+      };
+      const v09WithLegacyCard: CatalogJson = {
+        catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+        protocolVersion: '0.9',
+        components: {
+          LegacyCard: {type: 'object', properties: {title: {type: 'string'}}},
+        },
+      };
+      activeCatalogSignal.set(v10TextOnly);
+      activeCatalogsSignal.set([v10TextOnly, v09WithLegacyCard]);
+      activeProtocolVersionSignal.set('v1.0');
+      stateSyncMock.activeDraftSignal.set('');
+
+      const v09LegacyPayload =
+        '{"version":"v0.9","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v0_9/basic_catalog.json"}}\n' +
+        '{"version":"v0.9","updateComponents":{"surfaceId":"main","components":[{"id":"root","component":"legacycard","title":"Hello"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v09LegacyPayload]),
+        complete: Promise.resolve(v09LegacyPayload),
+      }));
+
+      await service.submitPrompt('Build a v0.9 legacy card');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
+      expect(stateSyncMock.activeDraft()).toContain('"LegacyCard"');
+    });
+
+    it('validates and heals non-default v1.0 LLM output against v1.0 catalogs on a v0.9-default renderer (I3)', async () => {
+      const v09TextOnly: CatalogJson = {
+        catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+        protocolVersion: '0.9',
+        components: {Text: {type: 'object', properties: {text: {type: 'string'}}}},
+      };
+      const v10WithBadge: CatalogJson = {
+        $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        protocolVersion: '1.0',
+        components: {
+          V10Badge: {type: 'object', properties: {label: {type: 'string'}}},
+        },
+      };
+      activeCatalogSignal.set(v09TextOnly);
+      activeCatalogsSignal.set([v09TextOnly, v10WithBadge]);
+      activeProtocolVersionSignal.set('v0.9');
+      stateSyncMock.activeDraftSignal.set('');
+
+      const v10BadgePayload =
+        '{"version":"1.0","createSurface":{"surfaceId":"main","components":[{"id":"root","component":"V10Badge","label":"New"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v10BadgePayload]),
+        complete: Promise.resolve(v10BadgePayload),
+      }));
+
+      await service.submitPrompt('Build a v1.0 badge');
+
+      expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
+      expect(stateSyncMock.activeDraft()).toContain('V10Badge');
+      expect(stateSyncMock.activeDraft()).toContain(v10WithBadge['$id']);
     });
   });
 });

@@ -16,10 +16,12 @@
 
 import {TestBed} from '@angular/core/testing';
 import {DefaultTarget, HostCommunication, MessageEnvelope} from './host-communication';
+import {CrossFrameValidator} from '../cross-frame-validator/cross-frame-validator';
 import {StartupResolution} from '../startup-resolution/startup-resolution';
 import {AppConfigProvider} from '../../settings/app-config-provider/app-config-provider';
 import {PreviewBridgeMessageType, ThemePreference} from 'a2ui-bridge';
 import {ErrorLogger} from '../../debug/error-logger.service';
+import {McpClientManagerService} from '../../mcp/mcp-client-manager.service';
 import {describe, it, expect, beforeEach, afterEach, vi, type Mock} from 'vitest';
 import {effect, signal, WritableSignal} from '@angular/core';
 
@@ -840,6 +842,32 @@ describe('HostCommunication', () => {
       const forwarded = forwardedCatalogEnvelopes();
       expect(forwarded.length).toBe(1);
       expect(forwarded[0].payload).toBe(catalogPayload);
+    });
+
+    it('does not mutate incoming event.data or payload object in-place when synthesizing error envelope', () => {
+      const validateSpy = vi.spyOn(CrossFrameValidator, 'validateIncomingMessage');
+      const originalPayload = {catalog: 'not an object'};
+      const eventData = {type: PreviewBridgeMessageType.A2UI_CATALOG, payload: originalPayload};
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: mockIframeWindow,
+          origin: 'http://localhost:3000',
+          data: eventData,
+        }),
+      );
+
+      expect(eventData.payload).toBe(originalPayload);
+      expect(originalPayload).toEqual({catalog: 'not an object'});
+      const forwarded = forwardedCatalogEnvelopes();
+      expect(forwarded.length).toBe(1);
+      const validatedEnvelope = validateSpy.mock.calls[0][0] as MessageEnvelope;
+      expect(validatedEnvelope.payload).toBe(originalPayload);
+      expect(forwarded[0]).not.toBe(validatedEnvelope);
+      expect(forwarded[0].payload).not.toBe(originalPayload);
+      expect(forwarded[0].payload).toEqual({
+        error: {message: expect.stringContaining('must be an object')},
+      });
+      validateSpy.mockRestore();
     });
   });
 
@@ -1688,6 +1716,117 @@ describe('HostCommunication', () => {
       expect(service.isRendererReady()).toBe(false);
     });
 
+    it('emits the window on windowUnregistered$ once its iframe is unregistered', () => {
+      const frameWindow = {postMessage: vi.fn()} as unknown as Window;
+      const frame = {contentWindow: frameWindow} as unknown as HTMLIFrameElement;
+      const emitted: Window[] = [];
+      const registeredAtEmission: boolean[] = [];
+      const subscription = service.windowUnregistered$.subscribe(unregistered => {
+        emitted.push(unregistered);
+        registeredAtEmission.push(service.isRegisteredWindow(unregistered));
+      });
+
+      service.registerIframe(frame);
+      expect(emitted).toEqual([]);
+
+      service.unregisterIframe(frame);
+
+      expect(emitted).toEqual([frameWindow]);
+      expect(registeredAtEmission).toEqual([false]);
+      subscription.unsubscribe();
+    });
+
+    it('emits the remembered window for an iframe detached before unregisterIframe', () => {
+      const detachedWindow = {postMessage: vi.fn()} as unknown as Window;
+      const detachedIframe: {contentWindow: Window | null} = {contentWindow: detachedWindow};
+      const emitted: Window[] = [];
+      const subscription = service.windowUnregistered$.subscribe(unregistered => {
+        emitted.push(unregistered);
+      });
+
+      service.registerIframe(detachedIframe as unknown as HTMLIFrameElement);
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: detachedWindow,
+          origin: 'http://localhost:3000',
+          data: {type: PreviewBridgeMessageType.RENDERER_READY},
+        }),
+      );
+      detachedIframe.contentWindow = null;
+      service.unregisterIframe(detachedIframe as unknown as HTMLIFrameElement);
+
+      expect(emitted).toEqual([detachedWindow]);
+      subscription.unsubscribe();
+    });
+
+    it('does not emit on windowUnregistered$ while another registration holds the window', () => {
+      const sharedWindow = {postMessage: vi.fn()} as unknown as Window;
+      const frame = {contentWindow: sharedWindow} as unknown as HTMLIFrameElement;
+      const emitted: Window[] = [];
+      const subscription = service.windowUnregistered$.subscribe(unregistered => {
+        emitted.push(unregistered);
+      });
+
+      service.registerIframe(frame);
+      service.registerIframe(sharedWindow);
+
+      service.unregisterIframe(sharedWindow);
+      expect(emitted).toEqual([]);
+      expect(service.isRegisteredWindow(sharedWindow)).toBe(true);
+
+      service.unregisterIframe(frame);
+      expect(emitted).toEqual([sharedWindow]);
+      subscription.unsubscribe();
+    });
+
+    it('does not emit on windowUnregistered$ for an unknown or already removed target', () => {
+      const unknownWindow = {postMessage: vi.fn()} as unknown as Window;
+      const unknownFrame = {
+        contentWindow: {postMessage: vi.fn()} as unknown as Window,
+      } as unknown as HTMLIFrameElement;
+      const frameWindow = {postMessage: vi.fn()} as unknown as Window;
+      const frame = {contentWindow: frameWindow} as unknown as HTMLIFrameElement;
+      const emitted: Window[] = [];
+      const subscription = service.windowUnregistered$.subscribe(unregistered => {
+        emitted.push(unregistered);
+      });
+
+      service.unregisterIframe(unknownWindow);
+      service.unregisterIframe(unknownFrame);
+      expect(emitted).toEqual([]);
+
+      service.registerIframe(frame);
+      service.unregisterIframe(frame);
+      service.unregisterIframe(frame);
+
+      expect(emitted).toEqual([frameWindow]);
+      subscription.unsubscribe();
+    });
+
+    it('emits every registered window on windowUnregistered$ when registerIframe(null) clears the registry', () => {
+      const frameWindow = {postMessage: vi.fn()} as unknown as Window;
+      const frame = {contentWindow: frameWindow} as unknown as HTMLIFrameElement;
+      const popoutWindow = {postMessage: vi.fn()} as unknown as Window;
+      const emitted: Window[] = [];
+      const registeredAtEmission: boolean[] = [];
+      const subscription = service.windowUnregistered$.subscribe(unregistered => {
+        emitted.push(unregistered);
+        registeredAtEmission.push(service.isRegisteredWindow(unregistered));
+      });
+
+      service.registerIframe(frame);
+      service.registerIframe(popoutWindow);
+      service.registerIframe(null);
+
+      expect(emitted).toHaveLength(2);
+      expect(emitted).toEqual(expect.arrayContaining([frameWindow, popoutWindow]));
+      expect(registeredAtEmission).toEqual([false, false]);
+
+      service.registerIframe(null);
+      expect(emitted).toHaveLength(2);
+      subscription.unsubscribe();
+    });
+
     it('queues an untargeted message while the default iframe is detached rather than dropping it', () => {
       const inlineWindow = {postMessage: vi.fn()} as unknown as Window;
       const inlineIframe = {contentWindow: inlineWindow} as unknown as HTMLIFrameElement;
@@ -2507,6 +2646,105 @@ describe('HostCommunication', () => {
       expect(emitted.length).toBe(0);
     });
 
+    it('drops prototype-polluted SEND_TO_SERVER before recordEnvelope without emitting or buffering', () => {
+      const emittedMessages: MessageEnvelope[] = [];
+      const emittedSendToServer: unknown[] = [];
+      service.messageStream$.subscribe(e => emittedMessages.push(e));
+      service.sendToServer$.subscribe(e => emittedSendToServer.push(e));
+
+      const pollutedPayload = JSON.parse(
+        '{"version":"1.0","action":{"name":"x","__proto__":{"polluted":true}}}',
+      ) as unknown;
+
+      const event = new MessageEvent('message', {
+        source: mockIframeWindow,
+        origin: 'http://localhost:3000',
+        data: {
+          type: PreviewBridgeMessageType.SEND_TO_SERVER,
+          payload: pollutedPayload,
+        },
+      });
+      window.dispatchEvent(event);
+
+      expect(emittedSendToServer.length).toBe(0);
+      expect(emittedMessages.length).toBe(0);
+      expect(service.getEnvelopeHistory().length).toBe(0);
+
+      const validEvent = new MessageEvent('message', {
+        source: mockIframeWindow,
+        origin: 'http://localhost:3000',
+        data: {
+          type: PreviewBridgeMessageType.RENDERER_READY,
+          payload: {index: 1},
+        },
+      });
+      window.dispatchEvent(validEvent);
+      expect(service.getEnvelopeHistory().length).toBe(1);
+      expect(service.getEnvelopeHistory()[0].payload).toEqual({index: 1});
+    });
+
+    it('drops prototype-polluted MCP_REQUEST before invoking mcpManager.callTool or posting MCP_RESPONSE', () => {
+      const postMessageSpy = vi.fn();
+      const iframeWin = {postMessage: postMessageSpy} as unknown as Window;
+      service.registerIframe(iframeWin);
+
+      const callToolSpy = vi.spyOn(TestBed.inject(McpClientManagerService), 'callTool');
+
+      const emittedMessages: MessageEnvelope[] = [];
+      service.messageStream$.subscribe(e => emittedMessages.push(e));
+
+      const pollutedMcpPayload = JSON.parse(
+        '{"requestId":"req-evil","toolName":"list_directory","args":{"__proto__":{"polluted":true}}}',
+      ) as unknown;
+
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: iframeWin,
+          origin: 'http://localhost:3000',
+          data: {
+            type: PreviewBridgeMessageType.MCP_REQUEST,
+            payload: pollutedMcpPayload,
+          },
+        }),
+      );
+
+      expect(callToolSpy).not.toHaveBeenCalled();
+      expect(postMessageSpy).not.toHaveBeenCalled();
+      expect(emittedMessages).toEqual([]);
+      expect(service.getEnvelopeHistory()).toEqual([]);
+    });
+
+    it('drops null and primitive MCP_REQUEST payloads cleanly without throwing or invoking mcpManager.callTool', () => {
+      const postMessageSpy = vi.fn();
+      const iframeWin = {postMessage: postMessageSpy} as unknown as Window;
+      service.registerIframe(iframeWin);
+
+      const callToolSpy = vi.spyOn(TestBed.inject(McpClientManagerService), 'callTool');
+
+      const emittedMessages: MessageEnvelope[] = [];
+      service.messageStream$.subscribe(e => emittedMessages.push(e));
+
+      for (const badPayload of [null, 'bad']) {
+        expect(() => {
+          window.dispatchEvent(
+            new MessageEvent('message', {
+              source: iframeWin,
+              origin: 'http://localhost:3000',
+              data: {
+                type: PreviewBridgeMessageType.MCP_REQUEST,
+                payload: badPayload,
+              },
+            }),
+          );
+        }).not.toThrow();
+      }
+
+      expect(callToolSpy).not.toHaveBeenCalled();
+      expect(postMessageSpy).not.toHaveBeenCalled();
+      expect(emittedMessages).toEqual([]);
+      expect(service.getEnvelopeHistory()).toEqual([]);
+    });
+
     it('forwards A2UI_CATALOG with multi-catalog array on messageStream$', () => {
       const emitted: MessageEnvelope[] = [];
       service.messageStream$.subscribe(e => emitted.push(e));
@@ -2529,6 +2767,90 @@ describe('HostCommunication', () => {
       expect(catalogEnvelope).toBeDefined();
       expect(catalogEnvelope?.payload).toEqual(catalogPayload);
       expect(catalogEnvelope?.sourceWindow).toBe(mockIframeWindow);
+    });
+
+    it('propagates renderId and supportsRenderId on MessageEnvelope and includes renderId in sendRenderA2UI', () => {
+      const emitted: MessageEnvelope[] = [];
+      service.messageStream$.subscribe(e => emitted.push(e));
+
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: mockIframeWindow,
+          origin: 'http://localhost:3000',
+          data: {
+            type: PreviewBridgeMessageType.RENDERER_READY,
+            supportsRenderId: true,
+          },
+        }),
+      );
+
+      const readyEnvelope = emitted.find(e => e.type === PreviewBridgeMessageType.RENDERER_READY);
+      expect(readyEnvelope?.supportsRenderId).toBe(true);
+
+      const postMessageSpy = vi.spyOn(mockIframeWindow, 'postMessage');
+      const payload = [{version: 'v0.9', updateDataModel: {surfaceId: 's-1', value: {a: 1}}}];
+      service.sendRenderA2UI(payload, mockIframeWindow, 'render-42');
+
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        {
+          type: PreviewBridgeMessageType.RENDER_A2UI,
+          payload,
+          renderId: 'render-42',
+        },
+        'http://localhost:3000',
+      );
+
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: mockIframeWindow,
+          origin: 'http://localhost:3000',
+          data: {
+            type: PreviewBridgeMessageType.RENDER_SUCCESS,
+            renderId: 'render-42',
+          },
+        }),
+      );
+
+      const successEnvelope = emitted.find(e => e.type === PreviewBridgeMessageType.RENDER_SUCCESS);
+      expect(successEnvelope?.renderId).toBe('render-42');
+    });
+
+    it('returns true when sendMessage/sendRenderA2UI posts or queues and false on validation or missing target failure', () => {
+      const queued = service.sendRenderA2UI(
+        [{version: 'v0.9', updateDataModel: {surfaceId: 's-1', value: {a: 1}}}],
+        mockIframeWindow,
+      );
+      expect(queued).toBe(true);
+
+      const invalid = service.sendMessage({type: '' as PreviewBridgeMessageType}, mockIframeWindow);
+      expect(invalid).toBe(false);
+
+      // Mark mockIframeWindow ready so isRendererReady() is true, then pass a detached unregistered iframe
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: mockIframeWindow,
+          origin: 'http://localhost:3000',
+          data: {type: PreviewBridgeMessageType.RENDERER_READY},
+        }),
+      );
+      const detachedIframe = {contentWindow: null} as unknown as HTMLIFrameElement;
+      const missingTarget = service.sendRenderA2UI(
+        [{version: 'v0.9', updateDataModel: {surfaceId: 's-1', value: {a: 1}}}],
+        detachedIframe,
+      );
+      expect(missingTarget).toBe(false);
+    });
+
+    it('reports whether a Window is currently registered via isRegisteredWindow', () => {
+      const otherWin = {postMessage: vi.fn()} as unknown as Window;
+      const frame = {contentWindow: otherWin} as unknown as HTMLIFrameElement;
+
+      expect(service.isRegisteredWindow(otherWin)).toBe(false);
+      service.registerIframe(frame, DefaultTarget.KEEP);
+      expect(service.isRegisteredWindow(otherWin)).toBe(true);
+
+      service.unregisterIframe(frame);
+      expect(service.isRegisteredWindow(otherWin)).toBe(false);
     });
   });
 });

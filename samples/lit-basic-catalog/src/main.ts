@@ -16,21 +16,21 @@
 
 import '../../shared/basic-catalog.css';
 import {bootstrapLitSandbox} from 'a2ui-bridge/lit';
-import {basicCatalog} from '@a2ui/lit/v0_9';
-import {Catalog, ComponentApi} from '@a2ui/web_core/v0_9';
 import {renderMarkdown} from '@a2ui/markdown-it';
-
-// Export AppRoot class constructor value with a safe double cast to bypass duplicate-dependency nominal mismatches:
-import {COMPONENT_USAGES} from './usages.js';
+import {A2uiSurface} from '@a2ui/lit';
+import {COMPONENT_USAGES} from '../../shared/usages.js';
 import {DEMOS} from '../../shared/demos';
+import {v10Catalogs} from './catalogs/v1-0-catalogs.js';
+import {v09Catalogs} from './catalogs/v0-9-catalogs.js';
 
-export const AppRoot = bootstrapLitSandbox([basicCatalog as unknown as Catalog<ComponentApi>], {
+// Ensure the canonical @a2ui/lit surface component is registered
+void A2uiSurface;
+
+export const AppRoot = bootstrapLitSandbox([...v10Catalogs, ...v09Catalogs], {
   elementTagName: 'app-root',
   markdownRenderer: renderMarkdown,
   getComponentUsages: async () => COMPONENT_USAGES,
   getDemos: async () => DEMOS,
 });
 
-// Export AppRoot instance type under same name (type/value namespace merging)
-// to ensure 100% backward-compatibility with test suites without touching test code:
 export type AppRoot = InstanceType<typeof AppRoot>;

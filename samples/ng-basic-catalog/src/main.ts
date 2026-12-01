@@ -16,21 +16,33 @@
 
 import {bootstrapApplication} from '@angular/platform-browser';
 import {provideZonelessChangeDetection} from '@angular/core';
-import {AppComponent} from './app/app.component';
-import {BasicWithMcpCatalog} from './app/basic-with-mcp.catalog';
+import {injectBasicCatalogStyles} from '@a2ui/web_core/catalogs/basic/v1';
+import {renderMarkdown} from '@a2ui/markdown-it';
+import {createMcpFunctionsCatalog} from 'a2ui-bridge';
 import {provideA2uiSandbox} from 'a2ui-bridge/angular';
-import catalogJson from './assets/catalog.json';
-
-import {COMPONENT_USAGES} from './assets/usages.js';
+import {AppComponent} from './app/app.component';
+import {BasicWithMcpCatalog, BasicWithMcpNpmIdCatalog} from './app/basic-with-mcp.catalog';
+import {SampleBasicCatalog} from './app/sample-basic.catalog';
+import {COMPONENT_USAGES} from '../../shared/usages.js';
 import {DEMOS} from '../../shared/demos';
+
+injectBasicCatalogStyles();
 
 bootstrapApplication(AppComponent, {
   providers: [
     provideZonelessChangeDetection(),
-    provideA2uiSandbox([BasicWithMcpCatalog], {
-      catalogJson,
-      getComponentUsages: async () => COMPONENT_USAGES,
-      getDemos: async () => DEMOS,
-    }),
+    provideA2uiSandbox(
+      [
+        SampleBasicCatalog,
+        createMcpFunctionsCatalog(),
+        BasicWithMcpCatalog,
+        BasicWithMcpNpmIdCatalog,
+      ],
+      {
+        markdownRendererFn: renderMarkdown,
+        getComponentUsages: async () => COMPONENT_USAGES,
+        getDemos: async () => DEMOS,
+      },
+    ),
   ],
 }).catch(err => console.error('A2UI Sandbox Bootstrap Failed:', err));

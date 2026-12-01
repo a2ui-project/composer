@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {Component, signal, WritableSignal} from '@angular/core';
+import {Component, computed, signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {PreviewBridgeMessageType, type SurfaceResizePayload, ThemePreference} from 'a2ui-bridge';
@@ -35,6 +35,7 @@ import {EnvironmentContextService} from '../../shell/startup-resolution/state/en
 import {GuestFrame, GUEST_FRAME_CATALOG_MANAGEMENT, GuestFrameCatalogState} from './guest-frame';
 import {GuestFrameHarness} from './test/guest-frame.harness';
 import {ErrorLogger} from '../../debug/error-logger.service';
+import type {ProtocolSupport} from '../../storage/catalog-management/catalog-domain';
 import type {A2uiProtocolVersion} from 'a2ui-bridge';
 
 const RENDERER_URL = 'http://localhost:3000/renderer';
@@ -62,9 +63,11 @@ type FrameEvent =
       [frameTitle]="'Test preview'"
       (surfaceResize)="record({output: 'surfaceResize', report: $event})"
       (rendererReady)="record({output: 'rendererReady'})"
-      (renderSuccess)="record({output: 'renderSuccess'})"
-      (renderError)="record({output: 'renderError'})"
+      (renderSuccess)="onRenderSuccess($event)"
+      (renderError)="onRenderError($event)"
       (documentReplaced)="record({output: 'documentReplaced'})"
+      (documentReset)="documentResetCount = documentResetCount + 1"
+      (renderRejected)="renderRejectedCount = renderRejectedCount + 1"
     >
       <p>No renderer</p>
     </a2ui-composer-guest-frame>
@@ -75,9 +78,22 @@ class TestHost {
   readonly autoRejectAgentFunctions = signal<boolean>(false);
   defaultTarget = DefaultTarget.REPLACE;
   readonly events: FrameEvent[] = [];
+  readonly renderAcks: Array<{type: 'success' | 'error'; renderId?: string}> = [];
+  documentResetCount = 0;
+  renderRejectedCount = 0;
 
   /** Called with each emission as it happens, for checks on ordering. */
   onEvent: (event: FrameEvent) => void = () => {};
+
+  protected onRenderSuccess(renderId?: string): void {
+    this.renderAcks.push({type: 'success', renderId});
+    this.record({output: 'renderSuccess'});
+  }
+
+  protected onRenderError(renderId?: string): void {
+    this.renderAcks.push({type: 'error', renderId});
+    this.record({output: 'renderError'});
+  }
 
   protected record(event: FrameEvent): void {
     this.events.push(event);
@@ -297,7 +313,11 @@ describe('GuestFrame', () => {
         fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
 
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(1);
-        expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(PAYLOAD, iframe);
+        expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+          PAYLOAD,
+          iframe,
+          expect.any(String),
+        );
       });
 
       it('sends once for load, READY, READY', async () => {
@@ -310,7 +330,11 @@ describe('GuestFrame', () => {
         fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
 
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(1);
-        expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(PAYLOAD, iframe);
+        expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+          PAYLOAD,
+          iframe,
+          expect.any(String),
+        );
       });
 
       it('holds a payload that changes before READY and sends only the latest on READY', async () => {
@@ -326,7 +350,11 @@ describe('GuestFrame', () => {
         fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
 
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(1);
-        expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(NEXT_PAYLOAD, iframe);
+        expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+          NEXT_PAYLOAD,
+          iframe,
+          expect.any(String),
+        );
       });
 
       it('sends a payload that changes after READY at once', async () => {
@@ -338,7 +366,11 @@ describe('GuestFrame', () => {
         fixture.detectChanges();
 
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-        expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(NEXT_PAYLOAD, iframe);
+        expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+          NEXT_PAYLOAD,
+          iframe,
+          expect.any(String),
+        );
       });
 
       it('sends a payload that arrives after an empty READY', async () => {
@@ -354,7 +386,11 @@ describe('GuestFrame', () => {
         fixture.componentInstance.payload.set(PAYLOAD);
         fixture.detectChanges();
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(1);
-        expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(PAYLOAD, iframe);
+        expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+          PAYLOAD,
+          iframe,
+          expect.any(String),
+        );
 
         fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(1);
@@ -379,7 +415,11 @@ describe('GuestFrame', () => {
         fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
         fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-        expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(NEXT_PAYLOAD, iframe);
+        expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+          NEXT_PAYLOAD,
+          iframe,
+          expect.any(String),
+        );
       });
 
       it('sends again after a reload, when the first document announced itself before its load', async () => {
@@ -408,7 +448,11 @@ describe('GuestFrame', () => {
         fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
 
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-        expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+        expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+          PAYLOAD,
+          iframe,
+          expect.any(String),
+        );
       });
 
       it('holds a payload change between a reload and its READY', async () => {
@@ -425,7 +469,11 @@ describe('GuestFrame', () => {
 
         fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
         expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-        expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(NEXT_PAYLOAD, iframe);
+        expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+          NEXT_PAYLOAD,
+          iframe,
+          expect.any(String),
+        );
       });
 
       describe('a reload that announces itself before its load', () => {
@@ -450,7 +498,11 @@ describe('GuestFrame', () => {
           const {iframe} = await reloadAnnouncedBeforeLoad();
 
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
         });
 
         it('delivers the payload on READY #3 when a StrictMode guest (READY #1 -> load #1 -> READY #2) reloads with load #2 before READY #3', async () => {
@@ -460,7 +512,11 @@ describe('GuestFrame', () => {
           // at load #2 and needs the payload when its READY #3 arrives.
           fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(3);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
 
           // A StrictMode repeat READY #4 on Document 2 does not send again.
           fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
@@ -481,7 +537,11 @@ describe('GuestFrame', () => {
 
           fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
         });
 
         it('delivers the payload on load #2 without revoking readiness when Document 1 loaded before READY #1 and Document 2 announced READY #2 before load #2', async () => {
@@ -498,7 +558,11 @@ describe('GuestFrame', () => {
           await harness.simulateFrameLoad();
 
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
           expect(hostCommunication.registerIframe).not.toHaveBeenCalled();
         });
 
@@ -509,7 +573,11 @@ describe('GuestFrame', () => {
           fixture.detectChanges();
 
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(3);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(NEXT_PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            NEXT_PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
         });
 
         it('delivers the payload on READY #3 after a StrictMode guest loaded before its two READY announcements, both with and without RENDER_SUCCESS', async () => {
@@ -529,7 +597,11 @@ describe('GuestFrame', () => {
           fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
           fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
 
           // Reload again before RENDER_SUCCESS arrives after the StrictMode repeat READY:
           // load #3 sends in case READY was pre-load, and READY #5 still delivers to the new document.
@@ -539,7 +611,11 @@ describe('GuestFrame', () => {
           fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
           fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDERER_READY);
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(4);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
         });
       });
 
@@ -609,7 +685,11 @@ describe('GuestFrame', () => {
           fixture.detectChanges();
 
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(3);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
         });
 
         it('is sent again after the payload is cleared to null or empty and then restored', async () => {
@@ -623,14 +703,22 @@ describe('GuestFrame', () => {
           fixture.componentInstance.payload.set(structuredClone(PAYLOAD));
           fixture.detectChanges();
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
 
           fixture.componentInstance.payload.set([]);
           fixture.detectChanges();
           fixture.componentInstance.payload.set(structuredClone(PAYLOAD));
           fixture.detectChanges();
           expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(3);
-          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(PAYLOAD, iframe);
+          expect(hostCommunication.sendRenderA2UI).toHaveBeenLastCalledWith(
+            PAYLOAD,
+            iframe,
+            expect.any(String),
+          );
         });
 
         it('is sent to a new document after a renderer URL change', async () => {
@@ -760,6 +848,50 @@ describe('GuestFrame', () => {
         await harness.simulateFrameLoad();
 
         expect(fixture.componentInstance.events).toEqual([{output: 'rendererReady'}]);
+        expect(fixture.componentInstance.documentResetCount).toBe(1);
+      });
+
+      it('suppresses untagged RENDER_SUCCESS/RENDER_ERROR once guest announces supportsRenderId, while forwarding tagged acks', async () => {
+        const {fixture, harness} = await mount(host => host.payload.set(PAYLOAD));
+        const iframe = await iframeOf(harness);
+        await harness.simulateFrameLoad();
+
+        messages.next({
+          ...bridgeEnvelope(
+            PreviewBridgeMessageType.RENDERER_READY,
+            {},
+            {
+              sourceWindow: iframe.contentWindow!,
+            },
+          ),
+          supportsRenderId: true,
+        } as MessageEnvelope);
+        fixture.detectChanges();
+
+        const sentRenderId = hostCommunication.sendRenderA2UI.mock.calls[0]?.[2];
+        expect(typeof sentRenderId).toBe('string');
+
+        // Untagged ack (e.g. RPC ack) must be suppressed
+        fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDER_SUCCESS);
+        fromGuest(fixture, iframe, PreviewBridgeMessageType.RENDER_ERROR);
+        expect(fixture.componentInstance.renderAcks).toEqual([]);
+
+        // Tagged ack forwards renderId
+        messages.next({
+          ...bridgeEnvelope(
+            PreviewBridgeMessageType.RENDER_SUCCESS,
+            {},
+            {
+              sourceWindow: iframe.contentWindow!,
+            },
+          ),
+          renderId: sentRenderId,
+        } as MessageEnvelope);
+        fixture.detectChanges();
+
+        expect(fixture.componentInstance.renderAcks).toEqual([
+          {type: 'success', renderId: sentRenderId},
+        ]);
       });
 
       it('emits every message of a burst in one tick, in order', async () => {
@@ -940,7 +1072,14 @@ describe('GuestFrame', () => {
         ([message]) => (message as {type?: string}).type === PreviewBridgeMessageType.RENDER_A2UI,
       );
       expect(renders).toEqual([
-        [{type: PreviewBridgeMessageType.RENDER_A2UI, payload: NEXT_PAYLOAD}, RENDERER_ORIGIN],
+        [
+          {
+            type: PreviewBridgeMessageType.RENDER_A2UI,
+            payload: NEXT_PAYLOAD,
+            renderId: expect.any(String),
+          },
+          RENDERER_ORIGIN,
+        ],
       ]);
     });
 
@@ -999,6 +1138,7 @@ describe('GuestFrame', () => {
     };
     let hasReceivedCatalogResponseSignal: WritableSignal<boolean>;
     let activeProtocolVersionSignal: WritableSignal<A2uiProtocolVersion>;
+    let protocolSupportOverrideSignal: WritableSignal<ProtocolSupport | null>;
     let errorLogger: ErrorLogger;
 
     beforeEach(() => {
@@ -1012,9 +1152,23 @@ describe('GuestFrame', () => {
       };
       hasReceivedCatalogResponseSignal = signal(false);
       activeProtocolVersionSignal = signal<A2uiProtocolVersion>('v0.9');
+      protocolSupportOverrideSignal = signal<ProtocolSupport | null>(null);
       configure(hostCommunication as unknown as Partial<HostCommunication>, {
         hasReceivedCatalogResponse: hasReceivedCatalogResponseSignal,
         activeProtocolVersion: activeProtocolVersionSignal,
+        protocolSupport: computed(() => {
+          const override = protocolSupportOverrideSignal();
+          if (override) {
+            return override;
+          }
+          const v = activeProtocolVersionSignal();
+          return {
+            defaultVersion: v,
+            versions: [v],
+            catalogsByVersion: {},
+            announcedCatalogCount: 0,
+          };
+        }),
       });
       errorLogger = TestBed.inject(ErrorLogger);
     });
@@ -1039,7 +1193,11 @@ describe('GuestFrame', () => {
       hasReceivedCatalogResponseSignal.set(true);
       fixture.detectChanges();
 
-      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(PAYLOAD, iframe);
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+        PAYLOAD,
+        iframe,
+        expect.any(String),
+      );
     });
 
     it('dispatches default v0.9 payload when handshake settles on v0.9 after an error', async () => {
@@ -1060,7 +1218,11 @@ describe('GuestFrame', () => {
       );
       fixture.detectChanges();
 
-      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(PAYLOAD, iframe);
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+        PAYLOAD,
+        iframe,
+        expect.any(String),
+      );
       expect(errorSpy).not.toHaveBeenCalled();
     });
 
@@ -1097,6 +1259,8 @@ describe('GuestFrame', () => {
         expect.objectContaining({
           sourceTag: '[GuestFrame]',
           code: 'PROTOCOL_VERSION_MISMATCH',
+          message:
+            'This renderer does not support A2UI v1.0. Use an A2UI v0.9 payload ("version": "v0.9") or select a renderer that supports v1.0.',
         }),
       );
 
@@ -1104,7 +1268,223 @@ describe('GuestFrame', () => {
       activeProtocolVersionSignal.set('v1.0');
       fixture.detectChanges();
 
-      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(v1Payload, iframe);
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+        v1Payload,
+        iframe,
+        expect.any(String),
+      );
+    });
+
+    it('emits documentReset on readySinceLoad reload even when syncPayload returns early', async () => {
+      hasReceivedCatalogResponseSignal.set(false);
+      const {fixture, harness} = await mount(host => host.payload.set(PAYLOAD));
+      const iframe = await iframeOf(harness);
+      await harness.simulateFrameLoad();
+
+      // First RENDERER_READY + second RENDERER_READY without render ack sets readySinceLoad = true
+      messages.next(
+        bridgeEnvelope(
+          PreviewBridgeMessageType.RENDERER_READY,
+          {},
+          {sourceWindow: iframe.contentWindow!},
+        ),
+      );
+      messages.next(
+        bridgeEnvelope(
+          PreviewBridgeMessageType.RENDERER_READY,
+          {},
+          {sourceWindow: iframe.contentWindow!},
+        ),
+      );
+      fixture.detectChanges();
+      expect(fixture.componentInstance.documentResetCount).toBe(0);
+
+      // Same-URL reload hits the `else if (this.readySinceLoad)` branch while catalog is still unsettled
+      await harness.simulateFrameLoad();
+      fixture.detectChanges();
+
+      expect(hostCommunication.sendRenderA2UI).not.toHaveBeenCalled();
+      expect(fixture.componentInstance.documentResetCount).toBe(1);
+    });
+
+    it('treats sendRenderA2UI returning false as a rejected send without latching lastSentPayload', async () => {
+      hasReceivedCatalogResponseSignal.set(true);
+      activeProtocolVersionSignal.set('v0.9');
+      hostCommunication.sendRenderA2UI.mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+      const {fixture, harness} = await mount(host => host.payload.set(PAYLOAD));
+      const iframe = await iframeOf(harness);
+      await harness.simulateFrameLoad();
+
+      messages.next(
+        bridgeEnvelope(
+          PreviewBridgeMessageType.RENDERER_READY,
+          {},
+          {sourceWindow: iframe.contentWindow!},
+        ),
+      );
+      fixture.detectChanges();
+
+      expect(fixture.componentInstance.documentResetCount).toBe(0);
+      expect(fixture.componentInstance.renderRejectedCount).toBe(1);
+      expect(fixture.componentInstance.renderAcks).toContainEqual({
+        type: 'error',
+        renderId: undefined,
+      });
+
+      // Trigger syncPayload again with a fresh array of the same payload: must retry send since lastSentPayload was not latched
+      fixture.componentInstance.payload.set([...PAYLOAD]);
+      fixture.detectChanges();
+
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
+    });
+
+    it('emits renderRejected and renderError without documentReset on PROTOCOL_VERSION_MISMATCH and recovers on valid payload', async () => {
+      hasReceivedCatalogResponseSignal.set(true);
+      activeProtocolVersionSignal.set('v0.9');
+
+      const v1Payload = [{version: '1.0', createSurface: {surfaceId: 's1', catalogId: 'cat-1'}}];
+
+      const {fixture, harness} = await mount(host => host.payload.set(PAYLOAD));
+      const iframe = await iframeOf(harness);
+      await harness.simulateFrameLoad();
+
+      messages.next(
+        bridgeEnvelope(
+          PreviewBridgeMessageType.RENDERER_READY,
+          {},
+          {sourceWindow: iframe.contentWindow!},
+        ),
+      );
+      fixture.detectChanges();
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(1);
+
+      // Sending mismatched v1.0 payload while activeProtocolVersion is v0.9 rejects without firing documentReset
+      fixture.componentInstance.payload.set(v1Payload);
+      fixture.detectChanges();
+
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(1);
+      expect(fixture.componentInstance.documentResetCount).toBe(0);
+      expect(fixture.componentInstance.renderRejectedCount).toBe(1);
+      expect(fixture.componentInstance.renderAcks).toContainEqual({
+        type: 'error',
+        renderId: undefined,
+      });
+
+      // Returning to the original PAYLOAD must dispatch again because lastSentPayload was cleared
+      fixture.componentInstance.payload.set([...PAYLOAD]);
+      fixture.detectChanges();
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledTimes(2);
+    });
+
+    it('dispatches a v0.9 payload on a two-version renderer', async () => {
+      hasReceivedCatalogResponseSignal.set(true);
+      protocolSupportOverrideSignal.set({
+        defaultVersion: 'v1.0',
+        versions: ['v1.0', 'v0.9'],
+        catalogsByVersion: {
+          'v1.0': [{catalogId: 'https://a2ui.org/v1_0/basic.json', protocolVersion: '1.0'}],
+          'v0.9': [{catalogId: 'https://a2ui.org/v0_9/basic.json', protocolVersion: '0.9'}],
+        },
+        announcedCatalogCount: 2,
+      });
+      const v09Payload = [
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 's1', catalogId: 'https://a2ui.org/v0_9/basic.json'},
+        },
+      ];
+      const errorSpy = vi.spyOn(errorLogger, 'error');
+
+      const {fixture, harness} = await mount(host => host.payload.set(v09Payload));
+      const iframe = await iframeOf(harness);
+      await harness.simulateFrameLoad();
+      messages.next(
+        bridgeEnvelope(
+          PreviewBridgeMessageType.RENDERER_READY,
+          {},
+          {sourceWindow: iframe.contentWindow!},
+        ),
+      );
+      fixture.detectChanges();
+
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+        v09Payload,
+        iframe,
+        expect.any(String),
+      );
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('blocks unknown catalog on multi-catalog renderer with UNSUPPORTED_CATALOG and dispatches on single-catalog renderer', async () => {
+      hasReceivedCatalogResponseSignal.set(true);
+      protocolSupportOverrideSignal.set({
+        defaultVersion: 'v1.0',
+        versions: ['v1.0', 'v0.9'],
+        catalogsByVersion: {
+          'v1.0': [{catalogId: 'https://a2ui.org/v1_0/basic.json', protocolVersion: '1.0'}],
+          'v0.9': [
+            {
+              catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+              protocolVersion: '0.9',
+            },
+            {
+              catalogId: 'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+              protocolVersion: '0.9',
+            },
+          ],
+        },
+        announcedCatalogCount: 3,
+      });
+      const materialPayload = [
+        {
+          version: 'v0.9',
+          createSurface: {
+            surfaceId: 's1',
+            catalogId: 'https://a2ui.org/specification/v0_9/material_catalog.json',
+          },
+        },
+      ];
+      const errorSpy = vi.spyOn(errorLogger, 'error');
+
+      const {fixture, harness} = await mount(host => host.payload.set(materialPayload));
+      const iframe = await iframeOf(harness);
+      await harness.simulateFrameLoad();
+      messages.next(
+        bridgeEnvelope(
+          PreviewBridgeMessageType.RENDERER_READY,
+          {},
+          {sourceWindow: iframe.contentWindow!},
+        ),
+      );
+      fixture.detectChanges();
+
+      expect(hostCommunication.sendRenderA2UI).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith({
+        sourceTag: '[GuestFrame]',
+        code: 'UNSUPPORTED_CATALOG',
+        message:
+          'This renderer does not provide the catalog "https://a2ui.org/specification/v0_9/material_catalog.json" for A2UI v0.9. Catalogs it provides for v0.9: https://a2ui.org/specification/v0_9/basic_catalog.json, https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json.',
+      });
+
+      // Single-catalog renderer accepts the foreign catalogId
+      errorSpy.mockClear();
+      protocolSupportOverrideSignal.set({
+        defaultVersion: 'v0.9',
+        versions: ['v0.9'],
+        catalogsByVersion: {
+          'v0.9': [{catalogId: 'https://a2ui.org/slack/catalog.json', protocolVersion: '0.9'}],
+        },
+        announcedCatalogCount: 1,
+      });
+      fixture.detectChanges();
+
+      expect(hostCommunication.sendRenderA2UI).toHaveBeenCalledWith(
+        materialPayload,
+        iframe,
+        expect.any(String),
+      );
+      expect(errorSpy).not.toHaveBeenCalled();
     });
   });
 });

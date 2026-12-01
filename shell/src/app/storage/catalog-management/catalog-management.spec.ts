@@ -27,7 +27,7 @@ import {signal, Signal, WritableSignal} from '@angular/core';
 import {Subject} from 'rxjs';
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {PreviewBridgeMessageType} from 'a2ui-bridge';
-import {Catalog} from '../models/catalog-storage.model';
+import {Catalog, getCatalogId} from '../models/catalog-storage.model';
 import {stableStringify} from '../stable-stringify/stable-stringify';
 
 describe('CatalogManagement', () => {
@@ -35,7 +35,9 @@ describe('CatalogManagement', () => {
   let hostCommunicationMock: {
     latestEnvelope: WritableSignal<MessageEnvelope | null>;
     messageStream$: Subject<MessageEnvelope>;
+    windowUnregistered$: Subject<Window>;
     sendMessage: ReturnType<typeof vi.fn>;
+    isRegisteredWindow: ReturnType<typeof vi.fn>;
   };
   let indexedDbStorageMock: {
     getCatalogRecord: ReturnType<typeof vi.fn>;
@@ -55,7 +57,9 @@ describe('CatalogManagement', () => {
     hostCommunicationMock = {
       latestEnvelope: signal<MessageEnvelope | null>(null),
       messageStream$: new Subject<MessageEnvelope>(),
+      windowUnregistered$: new Subject<Window>(),
       sendMessage: vi.fn(),
+      isRegisteredWindow: vi.fn().mockReturnValue(true),
     };
 
     indexedDbStorageMock = {
@@ -97,6 +101,51 @@ describe('CatalogManagement', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  async function flushMicrotasks(count = 10): Promise<void> {
+    for (let i = 0; i < count; i++) {
+      await Promise.resolve();
+    }
+  }
+
+  /**
+   * Unregisters `target` the way HostCommunication.unregisterIframe does: the
+   * window leaves the registry first, then the notification is emitted.
+   */
+  function unregisterWindow(registered: Set<Window>, target: Window): void {
+    registered.delete(target);
+    hostCommunicationMock.windowUnregistered$.next(target);
+  }
+
+  /** Completes a live RENDERER_READY to A2UI_CATALOG handshake from `source`. */
+  async function establishLiveCatalog(source: Window, catalogId: string): Promise<void> {
+    hostCommunicationMock.messageStream$.next({
+      type: PreviewBridgeMessageType.RENDERER_READY,
+      origin: 'http://localhost',
+      timestamp: 1,
+      sourceWindow: source,
+    });
+    TestBed.tick();
+    hostCommunicationMock.messageStream$.next({
+      type: PreviewBridgeMessageType.A2UI_CATALOG,
+      origin: 'http://localhost',
+      payload: {catalogId, protocolVersion: '1.0'},
+      timestamp: 2,
+      sourceWindow: source,
+    });
+    TestBed.tick();
+    await flushMicrotasks();
+  }
+
+  function announceRendererReady(source: Window): void {
+    hostCommunicationMock.messageStream$.next({
+      type: PreviewBridgeMessageType.RENDERER_READY,
+      origin: 'http://localhost',
+      timestamp: 3,
+      sourceWindow: source,
+    });
+    TestBed.tick();
+  }
 
   it('initializes successfully with handshake not in progress', () => {
     expect(service).toBeTruthy();
@@ -337,6 +386,64 @@ describe('CatalogManagement', () => {
         message: expect.stringContaining('Failed to clone or serialize catalog'),
       }),
     );
+    errorSpy.mockRestore();
+  });
+
+  it('settles handshake error when secondary catalog in catalogs array fails structuredClone and recovers on next valid handshake', async () => {
+    const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+
+    hostCommunicationMock.messageStream$.next({
+      type: PreviewBridgeMessageType.RENDERER_READY,
+      origin: 'http://localhost',
+      timestamp: 3005,
+    });
+    TestBed.tick();
+    expect(service.isHandshakeInProgress()).toBe(true);
+
+    const validPrimary = {
+      catalogId: 'primary-ok',
+      title: 'Primary',
+      components: {},
+    };
+    const nonClonableSecondary = {
+      catalogId: 'secondary-bad',
+      title: 'Secondary',
+      badFn: () => {},
+    };
+
+    hostCommunicationMock.messageStream$.next({
+      type: PreviewBridgeMessageType.A2UI_CATALOG,
+      origin: 'http://localhost',
+      payload: {
+        catalog: validPrimary,
+        catalogs: [validPrimary, nonClonableSecondary],
+      },
+      timestamp: 3006,
+    });
+    TestBed.tick();
+
+    expect(service.catalogError()).toBe('Failed to clone or serialize catalog payload.');
+    expect(service.isHandshakeInProgress()).toBe(false);
+    expect(service.handshakeState()).toBe('settled');
+    expect(service.hasReceivedCatalogResponse()).toBe(true);
+
+    // Subsequent valid handshake should recover cleanly
+    hostCommunicationMock.messageStream$.next({
+      type: PreviewBridgeMessageType.A2UI_CATALOG,
+      origin: 'http://localhost',
+      payload: {
+        catalogId: 'recovered-after-secondary-clone-failure',
+        title: 'Recovered Catalog',
+        components: {},
+      },
+      timestamp: 3007,
+    });
+    TestBed.tick();
+
+    await flushMicrotasks();
+
+    expect(service.catalogError()).toBeNull();
+    expect(service.activeCatalog()?.['catalogId']).toBe('recovered-after-secondary-clone-failure');
     errorSpy.mockRestore();
   });
 
@@ -750,6 +857,48 @@ describe('CatalogManagement', () => {
     errorSpy.mockRestore();
   });
 
+  it('keeps messageStream$ alive after ingesting a malformed A2UI_CATALOG payload', async () => {
+    const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+
+    hostCommunicationMock.messageStream$.next({
+      type: PreviewBridgeMessageType.A2UI_CATALOG,
+      payload: {
+        error: {message: 'Initial bridge failure'},
+      },
+      origin: 'http://localhost',
+      timestamp: 4001,
+    });
+    TestBed.tick();
+
+    expect(service.catalogError()).toBe('Initial bridge failure');
+    expect(service.isHandshakeInProgress()).toBe(false);
+
+    hostCommunicationMock.messageStream$.next({
+      type: PreviewBridgeMessageType.A2UI_CATALOG,
+      payload: {
+        catalogId: 'recovered-catalog',
+        title: 'Recovered Title',
+      },
+      origin: 'http://localhost',
+      timestamp: 4002,
+    });
+    TestBed.tick();
+
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    vi.useFakeTimers();
+
+    expect(service.activeCatalog()).toEqual(
+      expect.objectContaining({
+        catalogId: 'recovered-catalog',
+        title: 'Recovered Title',
+      }),
+    );
+    expect(service.catalogError()).toBeNull();
+    errorSpy.mockRestore();
+  });
+
   it('updates activeCatalog from cached record when resolvedUrl signal changes to a cached renderer URL', async () => {
     const cachedCatalog = {catalogId: 'cached-cat', title: 'Cached Title', components: {}};
     indexedDbStorageMock.getCatalogRecord.mockImplementation(async (url: string) => {
@@ -863,11 +1012,40 @@ describe('CatalogManagement', () => {
       expect(service.activeProtocolVersion()).toBe('v1.0');
     });
 
-    async function flushMicrotasks(count = 10): Promise<void> {
-      for (let i = 0; i < count; i++) {
-        await Promise.resolve();
-      }
-    }
+    it('preserves primary $id precedence over secondary catalogId in mergedActiveCatalog', async () => {
+      const primaryCatalog: Catalog = {
+        $id: 'https://test/primary-only-dollar-id.json',
+        components: {
+          Text: {type: 'object'},
+        },
+      };
+      const secondaryCatalog: Catalog = {
+        catalogId: 'https://test/secondary.json',
+        components: {
+          Chart: {type: 'object'},
+        },
+      };
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {
+          catalog: primaryCatalog,
+          catalogs: [primaryCatalog, secondaryCatalog],
+        },
+        timestamp: 40025,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      const merged = service.mergedActiveCatalog();
+      expect(merged).not.toBeNull();
+      expect(getCatalogId(merged!)).toBe('https://test/primary-only-dollar-id.json');
+      expect(merged!.components).toEqual({
+        Text: {type: 'object'},
+        Chart: {type: 'object'},
+      });
+    });
 
     it('settles with activeProtocolVersion v1.0 when catalog has protocolVersion 1.0', async () => {
       hostCommunicationMock.messageStream$.next({
@@ -1085,6 +1263,76 @@ describe('CatalogManagement', () => {
       warnSpy.mockRestore();
     });
 
+    it('exposes dual-version protocolSupport and announcedCatalogs while scoping activeCatalogs and collision checks to defaultVersion', async () => {
+      const warnSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'warn').mockImplementation(() => {});
+      const v1Basic = {
+        $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        protocolVersion: '1.0',
+        components: {
+          Text: {type: 'object', description: 'v1.0 Text'},
+        },
+      };
+      const mcpV1 = {
+        $id: 'https://a2ui.org/composer/v1_0/catalogs/mcp-functions/catalog.json',
+        catalogId: 'https://a2ui.org/composer/v1_0/catalogs/mcp-functions/catalog.json',
+        protocolVersion: '1.0',
+        functions: {
+          callMcpTool: {type: 'object'},
+        },
+      };
+      const v09Composer = {
+        $id: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+        catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+        protocolVersion: '0.9',
+        components: {
+          Text: {type: 'object', description: 'v0.9 Composer Text'},
+          LegacyCard: {type: 'object', description: 'v0.9 only component'},
+        },
+      };
+      const v09Npm = {
+        $id: 'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+        catalogId: 'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+        protocolVersion: '0.9',
+        components: {
+          Text: {type: 'object', description: 'v0.9 npm Text'},
+          LegacyCard: {type: 'object', description: 'v0.9 only component'},
+        },
+      };
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {
+          catalog: v1Basic,
+          catalogs: [v1Basic, mcpV1, v09Composer, v09Npm],
+        },
+        timestamp: 40105,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(service.activeCatalogs()).toEqual([v1Basic, mcpV1]);
+      expect(service.announcedCatalogs()).toEqual([v1Basic, mcpV1, v09Composer, v09Npm]);
+      expect(service.activeProtocolVersion()).toBe('v1.0');
+      expect(service.protocolSupport()).toEqual({
+        defaultVersion: 'v1.0',
+        versions: ['v1.0', 'v0.9'],
+        catalogsByVersion: {
+          'v1.0': [v1Basic, mcpV1],
+          'v0.9': [v09Composer, v09Npm],
+        },
+        announcedCatalogCount: 4,
+      });
+
+      const merged = service.mergedActiveCatalog();
+      expect(merged?.components?.['Text']?.['description']).toBe('v1.0 Text');
+      expect(merged?.components?.['LegacyCard']).toBeUndefined();
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      warnSpy.mockRestore();
+    });
+
     it('merges mixed array and map catalog functions with primary-wins precedence and collision warnings', async () => {
       const warnSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'warn').mockImplementation(() => {});
       const arrayCat = {
@@ -1266,6 +1514,1078 @@ describe('CatalogManagement', () => {
       expect(multiV2String).toBe(stableStringify([primaryCat, secondaryCatV2]));
       expect(multiV2String).not.toBe(multiV1String);
       expect(multiV2Hash).not.toBe(multiV1Hash);
+    });
+
+    it('cancels the watchdog and re-issues GET_CATALOG when a detached frame remounts under the same resolvedUrl', async () => {
+      const warnSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'warn').mockImplementation(() => {});
+      const win1 = {name: 'win1'} as unknown as Window;
+      const win2 = {name: 'win2'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      // Frame 1 announces RENDERER_READY while registered -> GET_CATALOG sent to win1
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5001,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+      expect(service.isHandshakeInProgress()).toBe(true);
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledTimes(1);
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledWith(
+        {type: PreviewBridgeMessageType.GET_CATALOG},
+        win1,
+      );
+
+      // While win1 is STILL registered, a concurrent RENDERER_READY from win2 is still ignored
+      registered.add(win2);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5002,
+        sourceWindow: win2,
+      });
+      TestBed.tick();
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      // Now win1 detaches (unregistered) before answering A2UI_CATALOG
+      registered.delete(win1);
+      warnSpy.mockClear();
+
+      // Advance 3s into the first watchdog window, then win2 announces RENDERER_READY
+      vi.advanceTimersByTime(3000);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5003,
+        sourceWindow: win2,
+      });
+      TestBed.tick();
+
+      // Watchdog must have been restarted and GET_CATALOG re-issued to win2 immediately
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledTimes(2);
+      expect(hostCommunicationMock.sendMessage).toHaveBeenNthCalledWith(
+        2,
+        {type: PreviewBridgeMessageType.GET_CATALOG},
+        win2,
+      );
+
+      // Advancing past win1's original 5s deadline (+2.5s = 5.5s total) must NOT fire win1's stale watchdog
+      vi.advanceTimersByTime(2500);
+      expect(service.watchdogFired()).toBe(false);
+      expect(service.isHandshakeInProgress()).toBe(true);
+
+      // win2 completes the handshake cleanly
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'cat-remounted', protocolVersion: '1.0'},
+        timestamp: 5004,
+        sourceWindow: win2,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.watchdogFired()).toBe(false);
+      expect(service.activeCatalog()?.catalogId).toBe('cat-remounted');
+      expect(service.activeProtocolVersion()).toBe('v1.0');
+    });
+
+    it('ignores late A2UI_CATALOG responses from a superseded handshake window', async () => {
+      const warnSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'warn').mockImplementation(() => {});
+      const win1 = {name: 'win1'} as unknown as Window;
+      const win2 = {name: 'win2'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5101,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+
+      // win1 detaches and win2 takes over the handshake
+      registered.delete(win1);
+      registered.add(win2);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5102,
+        sourceWindow: win2,
+      });
+      TestBed.tick();
+
+      // Stale A2UI_CATALOG from win1 arrives after win2 became active handshakeWindow
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'stale-win1-cat'},
+        timestamp: 5103,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Ignoring A2UI_CATALOG from stale renderer window.',
+        }),
+      );
+      expect(service.isHandshakeInProgress()).toBe(true);
+      expect(service.handshakeState()).toBe('in-progress');
+      expect(service.activeCatalog()).toBeNull();
+      expect(service.hasReceivedCatalogResponse()).toBe(false);
+
+      // win2's own A2UI_CATALOG still settles cleanly
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'fresh-win2-cat', protocolVersion: '1.0'},
+        timestamp: 5104,
+        sourceWindow: win2,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.handshakeState()).toBe('settled');
+      expect(service.activeCatalog()?.catalogId).toBe('fresh-win2-cat');
+      expect(service.activeProtocolVersion()).toBe('v1.0');
+      warnSpy.mockRestore();
+    });
+
+    it('ignores A2UI_CATALOG from another window when RENDERER_READY is handled right after a renderer URL change', async () => {
+      const warnSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'warn').mockImplementation(() => {});
+      const winA = {name: 'winA'} as unknown as Window;
+      const winB = {name: 'winB'} as unknown as Window;
+
+      // The URL changes and the new frame announces before anything has
+      // observed the change: no tick, no flush and no signal read in between.
+      resolvedUrlSignal.set('http://localhost/renderer-next');
+      startupResolutionMock.getResolvedRendererUrl.mockReturnValue(
+        'http://localhost/renderer-next',
+      );
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5201,
+        sourceWindow: winA,
+      });
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'other-window-cat', protocolVersion: '1.0'},
+        timestamp: 5202,
+        sourceWindow: winB,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Ignoring A2UI_CATALOG from stale renderer window.',
+        }),
+      );
+      expect(service.isHandshakeInProgress()).toBe(true);
+      expect(service.handshakeState()).toBe('in-progress');
+      expect(service.activeCatalog()).toBeNull();
+      expect(service.hasReceivedCatalogResponse()).toBe(false);
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'handshake-window-cat', protocolVersion: '1.0'},
+        timestamp: 5203,
+        sourceWindow: winA,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.handshakeState()).toBe('settled');
+      expect(service.activeCatalog()?.catalogId).toBe('handshake-window-cat');
+      warnSpy.mockRestore();
+    });
+
+    it('lets a replacement frame take over a handshake started right after a renderer URL change', () => {
+      const winA = {name: 'winA'} as unknown as Window;
+      const winB = {name: 'winB'} as unknown as Window;
+      const registered = new Set<Window>([winA]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      resolvedUrlSignal.set('http://localhost/renderer-next');
+      startupResolutionMock.getResolvedRendererUrl.mockReturnValue(
+        'http://localhost/renderer-next',
+      );
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5301,
+        sourceWindow: winA,
+      });
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledTimes(1);
+
+      // winA detaches before answering and winB announces in its place.
+      registered.delete(winA);
+      registered.add(winB);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5302,
+        sourceWindow: winB,
+      });
+
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledTimes(2);
+      expect(hostCommunicationMock.sendMessage).toHaveBeenNthCalledWith(
+        2,
+        {type: PreviewBridgeMessageType.GET_CATALOG},
+        winB,
+      );
+    });
+
+    describe('when the renderer URL is resolved after construction', () => {
+      const winA = {name: 'winA'} as unknown as Window;
+      const winB = {name: 'winB'} as unknown as Window;
+
+      beforeEach(() => {
+        // Rebuild the service with no renderer URL yet, as on first load.
+        TestBed.resetTestingModule();
+        resolvedUrlSignal.set(null);
+        startupResolutionMock.getResolvedRendererUrl.mockReturnValue(null);
+        TestBed.configureTestingModule({
+          providers: [
+            CatalogManagement,
+            {provide: HostCommunication, useValue: hostCommunicationMock},
+            {provide: IndexedDbStorage, useValue: indexedDbStorageMock},
+            {provide: StartupResolution, useValue: startupResolutionMock},
+          ],
+        });
+        service = TestBed.inject(CatalogManagement);
+
+        // The URL resolves and the frame announces before anything has
+        // observed the change: no tick, no flush and no signal read.
+        resolvedUrlSignal.set('http://localhost/renderer');
+        startupResolutionMock.getResolvedRendererUrl.mockReturnValue('http://localhost/renderer');
+        hostCommunicationMock.messageStream$.next({
+          type: PreviewBridgeMessageType.RENDERER_READY,
+          origin: 'http://localhost',
+          timestamp: 5401,
+          sourceWindow: winA,
+        });
+      });
+
+      it('commits the catalog answered by the announcing window', async () => {
+        hostCommunicationMock.messageStream$.next({
+          type: PreviewBridgeMessageType.A2UI_CATALOG,
+          origin: 'http://localhost',
+          payload: {catalogId: 'first-load-cat', title: 'First Load', protocolVersion: '1.0'},
+          timestamp: 5402,
+          sourceWindow: winA,
+        });
+        TestBed.tick();
+        await flushMicrotasks();
+
+        expect(service.isHandshakeInProgress()).toBe(false);
+        expect(service.catalogError()).toBeNull();
+        expect(service.activeCatalog()?.catalogId).toBe('first-load-cat');
+        expect(service.activeCatalogTitle()).toBe('First Load');
+      });
+
+      it('commits a catalog that carries no source window', async () => {
+        hostCommunicationMock.messageStream$.next({
+          type: PreviewBridgeMessageType.A2UI_CATALOG,
+          origin: 'http://localhost',
+          payload: {catalogId: 'first-load-cat', title: 'First Load', protocolVersion: '1.0'},
+          timestamp: 5403,
+        });
+        TestBed.tick();
+        await flushMicrotasks();
+
+        expect(service.isHandshakeInProgress()).toBe(false);
+        expect(service.catalogError()).toBeNull();
+        expect(service.activeCatalog()?.catalogId).toBe('first-load-cat');
+        expect(service.activeCatalogTitle()).toBe('First Load');
+      });
+
+      it('ignores a catalog from another window and reports the watchdog timeout', async () => {
+        const logger = TestBed.inject(ErrorLogger);
+        const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+        const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+        hostCommunicationMock.messageStream$.next({
+          type: PreviewBridgeMessageType.A2UI_CATALOG,
+          origin: 'http://localhost',
+          payload: {catalogId: 'other-window-cat', title: 'Other', protocolVersion: '1.0'},
+          timestamp: 5404,
+          sourceWindow: winB,
+        });
+        TestBed.tick();
+        await flushMicrotasks();
+
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: 'Ignoring A2UI_CATALOG from stale renderer window.',
+          }),
+        );
+        expect(service.isHandshakeInProgress()).toBe(true);
+        expect(service.activeCatalog()).toBeNull();
+
+        vi.advanceTimersByTime(5000);
+
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: 'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+          }),
+        );
+        expect(service.watchdogFired()).toBe(true);
+        expect(service.activeCatalog()).toBeNull();
+        expect(service.activeCatalogTitle()).toBe('');
+        warnSpy.mockRestore();
+        errorSpy.mockRestore();
+      });
+    });
+
+    it('fires watchdog error when catalog is established and handshake window is still registered', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const win1 = {name: 'coordinator'} as unknown as Window;
+      const win2 = {name: 'stalled-card'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5401,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'coordinator-cat', protocolVersion: '1.0'},
+        timestamp: 5402,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      registered.add(win2);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5403,
+        sourceWindow: win2,
+      });
+      TestBed.tick();
+
+      // win2 stays registered and never answers -> must still fire watchdog timeout.
+      vi.advanceTimersByTime(5000);
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+        }),
+      );
+      expect(service.watchdogFired()).toBe(true);
+      expect(service.catalogError()).toBe(
+        'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+      );
+      errorSpy.mockRestore();
+    });
+
+    it('does not swallow watchdog error when a prior handshake failed and a subsequent frame detaches', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const win1 = {name: 'failed-win'} as unknown as Window;
+      const win2 = {name: 'detached-followup'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      // Initial handshake fails via malformed payload -> settleHandshakeError sets hasReceivedCatalogResponse = true
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5501,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: 'malformed',
+        timestamp: 5502,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+      expect(service.hasReceivedCatalogResponse()).toBe(true);
+      expect(service.catalogError()).toBe('Invalid or malformed A2UI_CATALOG payload received.');
+      errorSpy.mockClear();
+
+      // Subsequent frame starts a fresh handshake (clearing _catalogError) and detaches before answering
+      registered.add(win2);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5503,
+        sourceWindow: win2,
+      });
+      TestBed.tick();
+      unregisterWindow(registered, win2);
+      vi.advanceTimersByTime(5000);
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+        }),
+      );
+      expect(service.watchdogFired()).toBe(true);
+      expect(service.catalogError()).toBe(
+        'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+      );
+      errorSpy.mockRestore();
+    });
+
+    it('completes a subsequent RENDERER_READY to A2UI_CATALOG handshake normally after a silent detached clear', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const win1 = {name: 'coordinator'} as unknown as Window;
+      const win2 = {name: 'evicted-card'} as unknown as Window;
+      const win3 = {name: 'next-card'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5601,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'coordinator-cat', protocolVersion: '1.0'},
+        timestamp: 5602,
+        sourceWindow: win1,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      // Silent clear after win2 detaches
+      registered.add(win2);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5603,
+        sourceWindow: win2,
+      });
+      TestBed.tick();
+      unregisterWindow(registered, win2);
+      vi.advanceTimersByTime(5000);
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // Subsequent win3 completes a full handshake normally
+      registered.add(win3);
+      hostCommunicationMock.sendMessage.mockClear();
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5604,
+        sourceWindow: win3,
+      });
+      TestBed.tick();
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledWith(
+        {type: PreviewBridgeMessageType.GET_CATALOG},
+        win3,
+      );
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'cat-after-clear', protocolVersion: '1.0'},
+        timestamp: 5605,
+        sourceWindow: win3,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(service.activeCatalog()?.catalogId).toBe('cat-after-clear');
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.watchdogFired()).toBe(false);
+      expect(service.catalogError()).toBeNull();
+      errorSpy.mockRestore();
+    });
+
+    it('logs watchdog error after A -> B -> A renderer URL switches without a fresh live handshake', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const winA1 = {name: 'winA1'} as unknown as Window;
+      const winA2 = {name: 'winA2'} as unknown as Window;
+      const registered = new Set<Window>([winA1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      // Establish live catalog on URL A
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5701,
+        sourceWindow: winA1,
+      });
+      TestBed.tick();
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'cat-a', protocolVersion: '1.0'},
+        timestamp: 5702,
+        sourceWindow: winA1,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      // Switch to URL B with no handshake outcome or watchdog read, then return to URL A
+      resolvedUrlSignal.set('http://localhost/renderer-b');
+      startupResolutionMock.getResolvedRendererUrl.mockReturnValue('http://localhost/renderer-b');
+      TestBed.tick();
+
+      resolvedUrlSignal.set('http://localhost/renderer');
+      startupResolutionMock.getResolvedRendererUrl.mockReturnValue('http://localhost/renderer');
+      TestBed.tick();
+
+      // On return to A, a frame announces RENDERER_READY and is unregistered before answering
+      registered.add(winA2);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5703,
+        sourceWindow: winA2,
+      });
+      TestBed.tick();
+      unregisterWindow(registered, winA2);
+      vi.advanceTimersByTime(5000);
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+        }),
+      );
+      expect(service.watchdogFired()).toBe(true);
+      expect(service.catalogError()).toBe(
+        'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+      );
+      errorSpy.mockRestore();
+    });
+
+    it('logs watchdog error when catalog is hydrated only from IndexedDB cache and frame detaches', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const cachedCatalog = {
+        catalogId: 'cached-cat',
+        protocolVersion: '1.0',
+        title: 'Cached Title',
+        components: {Text: {type: 'object'}},
+      };
+      indexedDbStorageMock.getCatalogRecord.mockResolvedValue({
+        rendererUrl: 'http://localhost/cached-only',
+        catalogString: JSON.stringify(cachedCatalog),
+        checksumHash: 'cachedhash123',
+        lastAccessed: 1000,
+      });
+
+      resolvedUrlSignal.set('http://localhost/cached-only');
+      startupResolutionMock.getResolvedRendererUrl.mockReturnValue('http://localhost/cached-only');
+      TestBed.tick();
+      await flushMicrotasks();
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(service.hasReceivedCatalogResponse()).toBe(true);
+      expect(service.activeCatalog()?.catalogId).toBe('cached-cat');
+
+      const winCached = {name: 'winCached'} as unknown as Window;
+      const registered = new Set<Window>([winCached]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5801,
+        sourceWindow: winCached,
+      });
+      TestBed.tick();
+      unregisterWindow(registered, winCached);
+      vi.advanceTimersByTime(5000);
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+        }),
+      );
+      expect(service.watchdogFired()).toBe(true);
+      expect(service.catalogError()).toBe(
+        'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+      );
+      errorSpy.mockRestore();
+    });
+
+    it('clears the handshake at once when its window is unregistered after a live catalog', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const win1 = {name: 'coordinator'} as unknown as Window;
+      const win2 = {name: 'evicted-card'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      await establishLiveCatalog(win1, 'coordinator-cat');
+      registered.add(win2);
+      announceRendererReady(win2);
+      expect(service.isHandshakeInProgress()).toBe(true);
+      expect(service.handshakeState()).toBe('in-progress');
+
+      unregisterWindow(registered, win2);
+
+      // No timer has advanced: the handshake ends with the unregistration.
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.handshakeState()).toBe('settled');
+      expect(service.catalogError()).toBeNull();
+      expect(service.watchdogFired()).toBe(false);
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(service.activeCatalog()?.catalogId).toBe('coordinator-cat');
+
+      vi.advanceTimersByTime(5000);
+
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.handshakeState()).toBe('settled');
+      expect(service.catalogError()).toBeNull();
+      expect(service.watchdogFired()).toBe(false);
+      expect(errorSpy).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('keeps the handshake when a different window is unregistered', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const win1 = {name: 'coordinator'} as unknown as Window;
+      const win2 = {name: 'stalled-card'} as unknown as Window;
+      const win3 = {name: 'other-card'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      await establishLiveCatalog(win1, 'coordinator-cat');
+      registered.add(win2);
+      registered.add(win3);
+      announceRendererReady(win2);
+
+      unregisterWindow(registered, win3);
+
+      expect(service.isHandshakeInProgress()).toBe(true);
+      expect(service.handshakeState()).toBe('in-progress');
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(5000);
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+        }),
+      );
+      expect(service.watchdogFired()).toBe(true);
+      errorSpy.mockRestore();
+    });
+
+    it('keeps the watchdog running when the handshake window is unregistered before any live catalog', () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const win1 = {name: 'coordinator'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      announceRendererReady(win1);
+
+      unregisterWindow(registered, win1);
+
+      expect(service.isHandshakeInProgress()).toBe(true);
+      expect(service.handshakeState()).toBe('in-progress');
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(4999);
+      expect(errorSpy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+        }),
+      );
+      expect(service.watchdogFired()).toBe(true);
+      expect(service.catalogError()).toBe(
+        'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+      );
+      errorSpy.mockRestore();
+    });
+
+    it('does not count a live catalog from the previous renderer URL', async () => {
+      const win1 = {name: 'previous-renderer'} as unknown as Window;
+      const win2 = {name: 'next-renderer'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      await establishLiveCatalog(win1, 'previous-cat');
+
+      // The URL moves on, and the new frame announces and is unregistered
+      // before any effect has observed the change.
+      resolvedUrlSignal.set('http://localhost/renderer-next');
+      startupResolutionMock.getResolvedRendererUrl.mockReturnValue(
+        'http://localhost/renderer-next',
+      );
+
+      registered.add(win2);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 4,
+        sourceWindow: win2,
+      });
+      expect(service.isHandshakeInProgress()).toBe(true);
+
+      unregisterWindow(registered, win2);
+
+      expect(service.isHandshakeInProgress()).toBe(true);
+      expect(service.handshakeState()).toBe('in-progress');
+    });
+
+    it('does not start a handshake for a RENDERER_READY whose window was unregistered while it was queued', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const win1 = {name: 'coordinator'} as unknown as Window;
+      const win2 = {name: 'evicted-card'} as unknown as Window;
+      const registered = new Set<Window>([win1]);
+      hostCommunicationMock.isRegisteredWindow.mockImplementation((w: Window) => registered.has(w));
+
+      await establishLiveCatalog(win1, 'coordinator-cat');
+      hostCommunicationMock.sendMessage.mockClear();
+
+      // A second catalog from win1 starts an asynchronous commit. win2 then
+      // announces and is unregistered while its announcement waits behind it.
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: {catalogId: 'coordinator-cat-2', protocolVersion: '1.0'},
+        timestamp: 5,
+        sourceWindow: win1,
+      });
+      registered.add(win2);
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 6,
+        sourceWindow: win2,
+      });
+      unregisterWindow(registered, win2);
+      expect(hostCommunicationMock.sendMessage).not.toHaveBeenCalled();
+
+      await flushMicrotasks();
+      TestBed.tick();
+
+      expect(service.activeCatalog()?.catalogId).toBe('coordinator-cat-2');
+      expect(hostCommunicationMock.sendMessage).not.toHaveBeenCalled();
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.handshakeState()).toBe('settled');
+
+      vi.advanceTimersByTime(5000);
+
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(service.watchdogFired()).toBe(false);
+      expect(service.catalogError()).toBeNull();
+      expect(service.isHandshakeInProgress()).toBe(false);
+      errorSpy.mockRestore();
+    });
+
+    it('still starts a handshake for an unregistered window when no live catalog exists', () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const win1 = {name: 'unregistered-first-frame'} as unknown as Window;
+      hostCommunicationMock.isRegisteredWindow.mockReturnValue(false);
+
+      announceRendererReady(win1);
+
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledTimes(1);
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledWith(
+        {type: PreviewBridgeMessageType.GET_CATALOG},
+        win1,
+      );
+      expect(service.isHandshakeInProgress()).toBe(true);
+
+      vi.advanceTimersByTime(5000);
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Watchdog timeout: A2UI_CATALOG not received within 5 seconds.',
+        }),
+      );
+      errorSpy.mockRestore();
+    });
+
+    it('still starts a handshake for a RENDERER_READY without a source window after a live catalog', async () => {
+      const win1 = {name: 'coordinator'} as unknown as Window;
+      hostCommunicationMock.isRegisteredWindow.mockReturnValue(false);
+
+      await establishLiveCatalog(win1, 'coordinator-cat');
+      hostCommunicationMock.sendMessage.mockClear();
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 7,
+      });
+      TestBed.tick();
+
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledTimes(1);
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledWith({
+        type: PreviewBridgeMessageType.GET_CATALOG,
+      });
+      expect(service.isHandshakeInProgress()).toBe(true);
+    });
+  });
+
+  describe('stale async catalog continuation guards', () => {
+    function createDeferred<T>(): {
+      promise: Promise<T>;
+      resolve: (value: T) => void;
+      reject: (reason?: unknown) => void;
+    } {
+      let resolve!: (value: T) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return {promise, resolve, reject};
+    }
+
+    function switchRendererUrl(url: string | null): void {
+      resolvedUrlSignal.set(url);
+      startupResolutionMock.getResolvedRendererUrl.mockReturnValue(url);
+      TestBed.tick();
+    }
+
+    async function flushMicrotasks(count = 15): Promise<void> {
+      for (let i = 0; i < count; i++) {
+        await Promise.resolve();
+      }
+    }
+
+    const catalogA: Catalog = {
+      catalogId: 'https://a2ui-project.github.io/composer/catalogs/slack/v1',
+      title: 'Slack Catalog A',
+      components: {SlackMsg: {type: 'object'}},
+    };
+
+    const catalogB: Catalog = {
+      catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+      protocolVersion: '1.0',
+      title: 'Angular Basic B',
+      components: {Text: {type: 'object'}},
+    };
+
+    it('drops stale A2UI_CATALOG continuation if renderer switches while awaiting checksum', async () => {
+      const digestDeferred = createDeferred<ArrayBuffer>();
+      vi.spyOn(crypto.subtle, 'digest')
+        .mockReturnValueOnce(digestDeferred.promise)
+        .mockResolvedValue(new Uint8Array(32).fill(7).buffer);
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5001,
+      });
+      TestBed.tick();
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: catalogA,
+        timestamp: 5002,
+      });
+      TestBed.tick();
+
+      switchRendererUrl('http://localhost/renderer-b');
+      await flushMicrotasks();
+
+      expect(service.handshakeState()).toBe('idle');
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.activeCatalog()).toBeNull();
+      expect(service.hasReceivedCatalogResponse()).toBe(false);
+
+      digestDeferred.resolve(new Uint8Array(32).fill(1).buffer);
+      await flushMicrotasks();
+
+      expect(indexedDbStorageMock.saveCatalogRecord).not.toHaveBeenCalled();
+      expect(service.activeCatalog()).toBeNull();
+      expect(service.activeCatalogs()).toEqual([]);
+      expect(service.hasReceivedCatalogResponse()).toBe(false);
+      expect(service.handshakeState()).toBe('idle');
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.lastCatalogString()).toBe('');
+      expect(service.lastChecksumHash()).toBe('');
+
+      // Renderer B's own later handshake proceeds and settles cleanly without getting stuck.
+      hostCommunicationMock.sendMessage.mockClear();
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.RENDERER_READY,
+        origin: 'http://localhost',
+        timestamp: 5003,
+      });
+      TestBed.tick();
+      expect(hostCommunicationMock.sendMessage).toHaveBeenCalledWith({
+        type: PreviewBridgeMessageType.GET_CATALOG,
+      });
+      expect(service.isHandshakeInProgress()).toBe(true);
+      expect(service.handshakeState()).toBe('in-progress');
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: catalogB,
+        timestamp: 5004,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(indexedDbStorageMock.saveCatalogRecord).toHaveBeenCalledTimes(1);
+      expect(indexedDbStorageMock.saveCatalogRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rendererUrl: 'http://localhost/renderer-b',
+          catalogJson: catalogB,
+        }),
+      );
+      expect(service.activeCatalog()).toEqual(catalogB);
+      expect(service.hasReceivedCatalogResponse()).toBe(true);
+      expect(service.handshakeState()).toBe('settled');
+      expect(service.isHandshakeInProgress()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(service.watchdogFired()).toBe(false);
+      expect(service.catalogError()).toBeNull();
+    });
+
+    it('drops stale A2UI_CATALOG continuation if renderer switches while awaiting IndexedDB getCatalogRecord', async () => {
+      const getRecordDeferred = createDeferred<null>();
+      indexedDbStorageMock.getCatalogRecord.mockImplementation(async (url: string) => {
+        if (url === 'http://localhost/renderer') {
+          return getRecordDeferred.promise;
+        }
+        return null;
+      });
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: catalogA,
+        timestamp: 5010,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(indexedDbStorageMock.getCatalogRecord).toHaveBeenCalledWith(
+        'http://localhost/renderer',
+      );
+
+      switchRendererUrl('http://localhost/renderer-b');
+      await flushMicrotasks();
+
+      getRecordDeferred.resolve(null);
+      await flushMicrotasks();
+
+      expect(indexedDbStorageMock.saveCatalogRecord).not.toHaveBeenCalled();
+      expect(service.activeCatalog()).toBeNull();
+      expect(service.activeCatalogs()).toEqual([]);
+      expect(service.hasReceivedCatalogResponse()).toBe(false);
+      expect(service.handshakeState()).toBe('idle');
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.lastCatalogString()).toBe('');
+      expect(service.lastChecksumHash()).toBe('');
+    });
+
+    it('drops stale A2UI_CATALOG continuation if renderer switches while awaiting IndexedDB saveCatalogRecord', async () => {
+      const saveRecordDeferred = createDeferred<void>();
+      indexedDbStorageMock.saveCatalogRecord.mockImplementationOnce(async () => {
+        return saveRecordDeferred.promise;
+      });
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: catalogA,
+        timestamp: 5020,
+      });
+      TestBed.tick();
+      await flushMicrotasks();
+
+      expect(indexedDbStorageMock.saveCatalogRecord).toHaveBeenCalledTimes(1);
+
+      switchRendererUrl('http://localhost/renderer-b');
+      await flushMicrotasks();
+
+      saveRecordDeferred.resolve();
+      await flushMicrotasks();
+
+      expect(service.activeCatalog()).toBeNull();
+      expect(service.activeCatalogs()).toEqual([]);
+      expect(service.hasReceivedCatalogResponse()).toBe(false);
+      expect(service.handshakeState()).toBe('idle');
+      expect(service.isHandshakeInProgress()).toBe(false);
+      expect(service.lastCatalogString()).toBe('');
+      expect(service.lastChecksumHash()).toBe('');
+    });
+
+    it('drops stale A2UI_CATALOG continuation on A -> B -> A generation bounce', async () => {
+      const digestDeferred = createDeferred<ArrayBuffer>();
+      vi.spyOn(crypto.subtle, 'digest')
+        .mockReturnValueOnce(digestDeferred.promise)
+        .mockResolvedValue(new Uint8Array(32).fill(9).buffer);
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: catalogA,
+        timestamp: 5030,
+      });
+      TestBed.tick();
+
+      switchRendererUrl('http://localhost/renderer-b');
+      switchRendererUrl('http://localhost/renderer');
+
+      digestDeferred.resolve(new Uint8Array(32).fill(2).buffer);
+      await flushMicrotasks();
+
+      expect(indexedDbStorageMock.saveCatalogRecord).not.toHaveBeenCalled();
+      expect(service.activeCatalog()).toBeNull();
+      expect(service.hasReceivedCatalogResponse()).toBe(false);
+      expect(service.handshakeState()).toBe('idle');
+    });
+
+    it('ignores async errors from stale A2UI_CATALOG continuations after switching renderers', async () => {
+      const errorSpy = vi.spyOn(TestBed.inject(ErrorLogger), 'error').mockImplementation(() => {});
+      const digestDeferred = createDeferred<ArrayBuffer>();
+      vi.spyOn(crypto.subtle, 'digest').mockReturnValueOnce(digestDeferred.promise);
+
+      hostCommunicationMock.messageStream$.next({
+        type: PreviewBridgeMessageType.A2UI_CATALOG,
+        origin: 'http://localhost',
+        payload: catalogA,
+        timestamp: 5040,
+      });
+      TestBed.tick();
+
+      switchRendererUrl('http://localhost/renderer-b');
+
+      digestDeferred.reject(new Error('digest failed after switch'));
+      await flushMicrotasks();
+
+      expect(service.catalogError()).toBeNull();
+      expect(service.hasReceivedCatalogResponse()).toBe(false);
+      expect(service.handshakeState()).toBe('idle');
+      expect(service.isHandshakeInProgress()).toBe(false);
+      errorSpy.mockRestore();
     });
   });
 });

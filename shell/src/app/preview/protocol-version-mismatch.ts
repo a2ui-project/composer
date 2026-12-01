@@ -16,53 +16,104 @@
 
 import type {A2uiProtocolVersion} from 'a2ui-bridge';
 
-/**
- * Result of validating an A2UI payload against the active preview protocol version.
- */
-export type ProtocolValidationResult =
-  | {valid: true}
+/** Result of scanning every message in a payload for protocol version signals. */
+export type PayloadVersionInspection =
   | {
-      valid: false;
-      code: 'PROTOCOL_VERSION_MISMATCH';
-      detectedVersion: A2uiProtocolVersion;
-      expectedVersion: A2uiProtocolVersion;
-      message: string;
+      readonly status: 'detected';
+      readonly version: A2uiProtocolVersion;
+      readonly anchor: string | null;
+    }
+  | {
+      readonly status: 'mixed';
+      readonly anchor: string | null;
+    }
+  | {
+      readonly status: 'indeterminate';
     };
 
-/**
- * Validates whether an array of A2UI messages conforms to the expected active protocol version.
- *
- * Examines explicit `version` fields as well as unambiguous structural markers (e.g. inline
- * `createSurface.components`/`dataModel`, `@path`/`@call`, `callRendererFunction`, `beginRendering`).
- */
-export function validatePayloadProtocolVersion(
-  messages: unknown[] | null | undefined,
-  activeProtocolVersion: A2uiProtocolVersion,
-): ProtocolValidationResult {
-  if (!Array.isArray(messages) || messages.length === 0) {
-    return {valid: true};
+function extractExplicitVersionString(obj: Record<string, unknown>): string | null {
+  if (typeof obj['version'] !== 'string') {
+    return null;
   }
+  const trimmed = obj['version'].trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function scanPayloadVersion(
+  messages: readonly unknown[] | null | undefined,
+  stopOnFirst: boolean,
+): PayloadVersionInspection {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return {status: 'indeterminate'};
+  }
+
+  let detectedVersion: A2uiProtocolVersion | null = null;
+  let versionAnchor: string | null = null;
 
   for (const item of messages) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       continue;
     }
-    const detected = detectItemVersion(item as Record<string, unknown>);
-    if (detected && detected !== activeProtocolVersion) {
+    const obj = item as Record<string, unknown>;
+    const itemVersion = detectMessageVersion(obj);
+    if (!itemVersion) {
+      continue;
+    }
+    const explicitAnchor = extractExplicitVersionString(obj);
+    if (stopOnFirst) {
       return {
-        valid: false,
-        code: 'PROTOCOL_VERSION_MISMATCH',
-        detectedVersion: detected,
-        expectedVersion: activeProtocolVersion,
-        message: `Payload protocol version ${detected} does not match active renderer protocol version ${activeProtocolVersion}.`,
+        status: 'detected',
+        version: itemVersion,
+        anchor: explicitAnchor,
+      };
+    }
+    if (detectedVersion === null) {
+      detectedVersion = itemVersion;
+      versionAnchor = explicitAnchor;
+    } else if (itemVersion !== detectedVersion) {
+      return {
+        status: 'mixed',
+        anchor: explicitAnchor ?? versionAnchor,
       };
     }
   }
 
-  return {valid: true};
+  if (detectedVersion === null) {
+    return {status: 'indeterminate'};
+  }
+  return {
+    status: 'detected',
+    version: detectedVersion,
+    anchor: versionAnchor,
+  };
 }
 
-function detectItemVersion(obj: Record<string, unknown>): A2uiProtocolVersion | null {
+/**
+ * Inspects all messages in `messages` to determine whether the payload uses a
+ * single protocol version, mixes v0.9 and v1.0, or is indeterminate.
+ */
+export function inspectPayloadVersion(
+  messages: readonly unknown[] | null | undefined,
+): PayloadVersionInspection {
+  return scanPayloadVersion(messages, false);
+}
+
+/**
+ * Detects the protocol version from an array of A2UI messages by inspecting explicit
+ * version fields or unambiguous structural markers. Returns 'v1.0', 'v0.9', or null if indeterminate.
+ */
+export function detectPayloadVersion(
+  messages: unknown[] | null | undefined,
+): A2uiProtocolVersion | null {
+  const result = scanPayloadVersion(messages, true);
+  return result.status === 'detected' ? result.version : null;
+}
+
+/**
+ * Detects the protocol version of a single A2UI message object by inspecting explicit
+ * `version` fields or unambiguous structural markers, or null if indeterminate.
+ */
+export function detectMessageVersion(obj: Record<string, unknown>): A2uiProtocolVersion | null {
   // Explicit version field check
   if (typeof obj['version'] === 'string') {
     const v = obj['version'].trim();
@@ -75,7 +126,11 @@ function detectItemVersion(obj: Record<string, unknown>): A2uiProtocolVersion | 
   }
 
   // Structural v1.0 message-level markers
-  if (obj['callRendererFunction'] !== undefined || obj['agentFunctionResponse'] !== undefined) {
+  if (
+    obj['callRendererFunction'] !== undefined ||
+    obj['agentFunctionResponse'] !== undefined ||
+    obj['callAgentFunctionResponse'] !== undefined
+  ) {
     return 'v1.0';
   }
 
@@ -85,6 +140,13 @@ function detectItemVersion(obj: Record<string, unknown>): A2uiProtocolVersion | 
     !Array.isArray(obj['createSurface'])
   ) {
     const cs = obj['createSurface'] as Record<string, unknown>;
+    // Pre-branch v1.0 catalog URI check preserved for versionless A2A/chat payloads.
+    if (
+      typeof cs['catalogId'] === 'string' &&
+      (cs['catalogId'].includes('v1_0') || cs['catalogId'].includes('v1.0'))
+    ) {
+      return 'v1.0';
+    }
     if (Array.isArray(cs['components']) && cs['components'].length > 0) {
       return 'v1.0';
     }
@@ -101,13 +163,18 @@ function detectItemVersion(obj: Record<string, unknown>): A2uiProtocolVersion | 
     }
   }
 
+  // Recursive scan for dynamic bindings and expressions (@path/@call vs {path}/{call, returnType})
+  const nested = scanNestedMarkers(obj);
+  if (nested) {
+    return nested;
+  }
+
   // Structural v0.9 message-level markers
   if (obj['beginRendering'] !== undefined) {
     return 'v0.9';
   }
 
-  // Recursive scan for dynamic bindings and expressions (@path/@call vs {path}/{call, returnType})
-  return scanNestedMarkers(obj);
+  return null;
 }
 
 function scanNestedMarkers(val: unknown): A2uiProtocolVersion | null {

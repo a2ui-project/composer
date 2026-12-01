@@ -14,5 +14,10 @@
  * limitations under the License.
  */
 
-declare const catalogJson: unknown;
-export default catalogJson;
+import type {A2uiProtocolVersion} from 'a2ui-bridge';
+
+/**
+ * Exhaustive lookup table mapping each A2UI protocol version to its version-specific
+ * strategy or configuration value.
+ */
+export type VersionRegistry<T> = Readonly<Record<A2uiProtocolVersion, T>>;

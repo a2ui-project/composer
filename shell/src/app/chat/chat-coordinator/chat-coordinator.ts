@@ -16,10 +16,17 @@
 
 import {computed, inject, Injectable, signal} from '@angular/core';
 import {takeUntilDestroyed, toObservable} from '@angular/core/rxjs-interop';
+import type {A2uiProtocolVersion} from 'a2ui-bridge';
 import {skip} from 'rxjs/operators';
-import {PreviewBridgeMessageType} from 'a2ui-bridge';
+import {
+  formatUnsupportedGenerationMessage,
+  selectGenerationVersion,
+} from '../generation-protocol/generation-protocol-selector';
 import {AppConfigProvider} from '../../settings/app-config-provider/app-config-provider';
-import {CrossFrameValidator} from '../../shell/cross-frame-validator/cross-frame-validator';
+import {
+  mergeCatalogs,
+  selectCatalogsForVersion,
+} from '../../storage/catalog-management/catalog-domain';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
 import {PromptTurnType, UsageTrackingService} from '../../usage-tracking/usage-tracking.service';
 import {formatJson, tryParseJsonArray} from '../../utils/json';
@@ -39,10 +46,10 @@ import {PipelineStatus} from '../pipeline-status/pipeline-status';
 import {StateSync} from '../state-sync/state-sync';
 import {ChatCleaner} from '../chat-cleaner/chat-cleaner';
 import {
+  getPayloadStrategy,
   parseAndHealJsonLines,
-  runCatalogComponentSchemaCheck,
 } from '../a2ui-payload-parser/a2ui-payload-parser';
-import {ChatPromptFactoryService} from '../chat-prompt-factory/chat-prompt-factory.service';
+import {ChatPromptFactory} from '../chat-prompt-factory/chat-prompt-factory';
 import {ChatErrorFormatterService} from '../chat-error-formatter/chat-error-formatter.service';
 import {cleanErrorMessage, redactApiKey} from '../chat-service/error-utils';
 import {RendererSelection} from '../renderer-selection/renderer-selection';
@@ -50,6 +57,7 @@ import {RendererTool} from '../renderer-selection/renderer-tool';
 import {ErrorLogger} from '../../debug/error-logger.service';
 import {EnvironmentContextService} from '../../shell/startup-resolution/state/environment-context.service';
 import {getCatalogId} from '../../storage/models/catalog-storage.model';
+import {resolveActiveSurfaceIds} from '../../agent-chat/converters/surface-partitioner';
 
 /** Why a response was cancelled before it finished. */
 enum CancelReason {
@@ -92,6 +100,10 @@ interface PromptRun {
   rendererUrl: string;
   /** The ID of the catalog the response is being written for. */
   catalogId: string;
+  /** The protocol version decided for this run's prompt and payload parsing. */
+  protocolVersion: A2uiProtocolVersion;
+  /** Whether this run replaces the existing draft rather than patching it. */
+  replacesDraft: boolean;
   /** The stream of the latest model request, once it has been sent. */
   responseStream?: LlmStreamResponse;
 }
@@ -128,7 +140,7 @@ export class ChatCoordinator {
   private readonly logger = inject(ErrorLogger).withTag('[ChatCoordinator]');
   private readonly chatCleaner = inject(ChatCleaner);
   private readonly usageTrackingService = inject(UsageTrackingService);
-  private readonly promptFactory = inject(ChatPromptFactoryService);
+  private readonly promptFactory = inject(ChatPromptFactory);
   private readonly errorPresenter = inject(ChatErrorFormatterService);
 
   /** Reactively mapped rendering pipeline execution milestones. */
@@ -152,13 +164,35 @@ export class ChatCoordinator {
    * catalog schema specifications system instructions.
    */
   readonly systemPrompt = computed<string>(() => {
+    const support = this.catalogManagement.protocolSupport();
+    const decision = selectGenerationVersion({
+      draft: this.stateSync.activeDraft(),
+      requestText: '',
+      support,
+    });
+    const protocolVersion =
+      decision.kind === 'selected' ? decision.version : support.defaultVersion;
+    const replacesDraft = decision.kind === 'selected' ? decision.replacesDraft : false;
+    return this.buildSystemPromptFor(protocolVersion, replacesDraft);
+  });
+
+  private buildSystemPromptFor(
+    protocolVersion: A2uiProtocolVersion,
+    replacesDraft: boolean,
+    rendererSelected = false,
+  ): string {
     const hasImageAttachment = this.conversationalMessages().some(m =>
       m.attachments?.some(a => this.isImageAttachment(a)),
     );
     return this.promptFactory.buildSystemPrompt({
+      protocolVersion,
+      replacesDraft,
+      rendererSelected,
       includeMultimodalGuidelines: hasImageAttachment,
     });
-  });
+  }
+
+  private readonly mergedActiveCatalog = this.catalogManagement.mergedActiveCatalog;
 
   private activePromptId: string | null = null;
   private activeRequestId = 0;
@@ -256,6 +290,7 @@ export class ChatCoordinator {
     if (msg.role === MessageRole.MODEL) {
       return (
         Boolean(msg.isCancelled) ||
+        Boolean(msg.isRefusal) ||
         msg.content === STOPPED_RESPONSE_MESSAGE ||
         msg.content === RENDERER_CHANGED_NOTE ||
         Boolean(msg.parseError)
@@ -340,11 +375,17 @@ export class ChatCoordinator {
   /**
    * Constructs System instructions prepended message logs context.
    */
-  getFullMessageContext(): LlmMessage[] {
+  getFullMessageContext(options?: {
+    protocolVersion: A2uiProtocolVersion;
+    replacesDraft?: boolean;
+  }): LlmMessage[] {
+    const systemContent = options
+      ? this.buildSystemPromptFor(options.protocolVersion, options.replacesDraft ?? false)
+      : this.systemPrompt();
     return [
       {
         role: MessageRole.SYSTEM,
-        content: this.systemPrompt(),
+        content: systemContent,
       },
       ...this.conversationalMessages(),
     ];
@@ -440,8 +481,40 @@ export class ChatCoordinator {
     // Include the latest canvas even before the debounced editor/history sync fires.
     this.stateSync.syncActiveDraftToHistory();
 
+    const decision = selectGenerationVersion({
+      draft: this.stateSync.activeDraft(),
+      requestText: trimmed,
+      support: this.catalogManagement.protocolSupport(),
+    });
+    if (decision.kind === 'unsupported-request') {
+      const refusal = formatUnsupportedGenerationMessage(decision.requested, decision.supported);
+      this.chatState.updateChatHistory(h => [
+        ...h,
+        {
+          role: MessageRole.USER,
+          content: trimmed,
+          attachments: attachments.length > 0 ? attachments : undefined,
+          isSnapshot: false,
+          promptId: options?.promptId,
+        },
+        {
+          role: MessageRole.MODEL,
+          content: refusal,
+          promptId: options?.promptId,
+          isRefusal: true,
+        },
+      ]);
+      return;
+    }
+
     const promptId = this.emitPromptTracking(trimmed, attachments, options);
-    const run = this.beginPrompt(trimmed, attachments, promptId);
+    const run = this.beginPrompt(
+      trimmed,
+      attachments,
+      promptId,
+      decision.version,
+      decision.replacesDraft,
+    );
     try {
       await this.requestResponse(run);
     } catch (err: unknown) {
@@ -455,7 +528,13 @@ export class ChatCoordinator {
    * Starts a prompt: makes it the active one, locks the chat controls, and adds the
    * user's turn followed by a placeholder model turn that the response streams into.
    */
-  private beginPrompt(prompt: string, attachments: Attachment[], promptId: string): PromptRun {
+  private beginPrompt(
+    prompt: string,
+    attachments: Attachment[],
+    promptId: string,
+    protocolVersion: A2uiProtocolVersion,
+    replacesDraft: boolean,
+  ): PromptRun {
     this.activePromptId = promptId;
     const requestId = ++this.activeRequestId;
     const rendererUrl = this.configProvider.rendererUrl();
@@ -477,7 +556,7 @@ export class ChatCoordinator {
     ]);
 
     // Construct system-prepended context matching conversational bounds
-    const context = this.getFullMessageContext();
+    const context = this.getFullMessageContext({protocolVersion, replacesDraft});
 
     this.chatState.addRawLlmLog(LlmLogType.REQUEST, context);
 
@@ -503,6 +582,8 @@ export class ChatCoordinator {
       context,
       rendererUrl,
       catalogId,
+      protocolVersion,
+      replacesDraft,
     };
   }
 
@@ -523,7 +604,7 @@ export class ChatCoordinator {
       }
 
       if (!response.toolCalls.length) {
-        await this.applyResponse(response, run.promptId);
+        await this.applyResponse(response, run);
         return;
       }
 
@@ -613,18 +694,21 @@ export class ChatCoordinator {
    * Shows a finished response in the prompt's model turn, without the loading
    * indicator, and applies it to the canvas.
    */
-  private async applyResponse(response: ModelResponse, promptId: string): Promise<void> {
+  private async applyResponse(response: ModelResponse, run: PromptRun): Promise<void> {
     // Log the raw LLM response telemetry
     this.chatState.addRawLlmLog(LlmLogType.RESPONSE, response.text);
-    this.updateTargetModelMessage(promptId, {
+    this.updateTargetModelMessage(run.promptId, {
       role: MessageRole.MODEL,
       content: response.text,
       thinking: response.thinking,
-      promptId,
+      promptId: run.promptId,
     });
 
     this.chatState.setPipelineStatus(PipelineStatus.RECEIVED_RAW);
-    await this.processRawLlmPayload(response.text, promptId);
+    await this.processRawLlmPayload(response.text, run.promptId, {
+      protocolVersion: run.protocolVersion,
+      replacesDraft: run.replacesDraft,
+    });
   }
 
   /**
@@ -728,6 +812,26 @@ export class ChatCoordinator {
     if (replacesSample) {
       this.stateSync.flushDraft();
     }
+    const decision = selectGenerationVersion({
+      draft: this.stateSync.activeDraft(),
+      requestText: run.prompt,
+      support: this.catalogManagement.protocolSupport(),
+    });
+    if (decision.kind === 'unsupported-request') {
+      this.updateTargetModelMessage(run.promptId, {
+        role: MessageRole.MODEL,
+        content: formatUnsupportedGenerationMessage(decision.requested, decision.supported),
+        thinking: '',
+        promptId: run.promptId,
+        isRefusal: true,
+      });
+      this.finalizeStream(PipelineStatus.IDLE);
+      return null;
+    }
+    run.protocolVersion = decision.version;
+    run.replacesDraft = decision.replacesDraft;
+    const dropLayoutSnapshots = replacesSample;
+
     // Clear what the first request streamed before it asked to switch, so a next request
     // that fails doesn't leave it showing.
     this.updateTargetModelMessage(run.promptId, {
@@ -742,14 +846,12 @@ export class ChatCoordinator {
     const nextContext: LlmMessage[] = [
       {
         role: MessageRole.SYSTEM,
-        content:
-          this.systemPrompt() +
-          '\nThe renderer has been selected. Use only this catalog. Rebuild any prior layout using its supported components and emit a complete createSurface/updateComponents/updateDataModel sequence.',
+        content: this.buildSystemPromptFor(run.protocolVersion, run.replacesDraft, true),
       },
       ...run.context.filter(
         message =>
           message.role !== MessageRole.SYSTEM &&
-          (!replacesSample || !this.chatCleaner.isUserLayoutSnapshot(message)),
+          (!dropLayoutSnapshots || !this.chatCleaner.isUserLayoutSnapshot(message)),
       ),
     ];
     this.chatState.addRawLlmLog(LlmLogType.REQUEST, nextContext);
@@ -765,8 +867,15 @@ export class ChatCoordinator {
   /**
    * Post-processes, extracts, syntax heals, and validates raw JSON lines.
    */
-  private async processRawLlmPayload(rawText: string, promptId?: string): Promise<void> {
+  private async processRawLlmPayload(
+    rawText: string,
+    promptId: string | undefined,
+    options: {protocolVersion: A2uiProtocolVersion; replacesDraft?: boolean},
+  ): Promise<void> {
     if (promptId && this.activePromptId !== promptId) return;
+    const {protocolVersion} = options;
+    const strategy = getPayloadStrategy(protocolVersion);
+
     // Stage 1: Parse and Syntax Healing
     let parsedBlocks: unknown[] = [];
     let componentCount = 0;
@@ -775,7 +884,7 @@ export class ChatCoordinator {
         this.chatState.setPipelineStatus(PipelineStatus.HEALING);
       }
       const cleanedText = this.chatCleaner.cleanPayload(rawText);
-      const parseResult = parseAndHealJsonLines(cleanedText);
+      const parseResult = parseAndHealJsonLines(cleanedText, strategy);
 
       if (parseResult.success && parseResult.isConversational) {
         this.finalizeStream(PipelineStatus.IDLE);
@@ -804,18 +913,31 @@ export class ChatCoordinator {
       throw err;
     }
 
-    // Stage 2: Schema Validation
+    // Stage 2: Schema Validation & Healing
     this.chatState.setPipelineStatus(PipelineStatus.VALIDATING);
     try {
-      // Verify basic schema envelopes using pre-existing CrossFrameValidator
-      const mockEnvMsg = {
-        type: PreviewBridgeMessageType.RENDER_A2UI,
-        payload: parsedBlocks,
-      };
+      // Step A: Catalog Component Schema Check & Name Typos / catalogId Healing
+      const {primary: versionPrimary, catalogs: versionCatalogs} = selectCatalogsForVersion(
+        this.catalogManagement.protocolSupport(),
+        protocolVersion,
+        this.catalogManagement.activeCatalog(),
+        this.catalogManagement.activeCatalogs(),
+      );
+      const versionMergedCatalog = mergeCatalogs(versionPrimary, versionCatalogs);
+      const wasHealed = strategy.runCatalogComponentSchemaCheck(
+        parsedBlocks,
+        versionMergedCatalog ?? undefined,
+        undefined,
+        [...versionCatalogs],
+      );
+      if (wasHealed) {
+        this.chatState.setPipelineStatus(PipelineStatus.HEALING);
+      }
 
+      // Step B: Outgoing message envelope validation
       const validationErrors: string[] = [];
-      const isValidEnvelope = CrossFrameValidator.validateOutgoingMessage(
-        mockEnvMsg,
+      const isValidEnvelope = strategy.validateOutgoingBlocks(
+        parsedBlocks,
         validationErrors,
         this.logger,
       );
@@ -826,18 +948,9 @@ export class ChatCoordinator {
         );
       }
 
-      // Catalog Component Schema Check & Name Typos Healing
-      const wasHealed = runCatalogComponentSchemaCheck(
-        parsedBlocks,
-        this.catalogManagement.activeCatalog()?.components,
-      );
-      if (wasHealed) {
-        this.chatState.setPipelineStatus(PipelineStatus.HEALING);
-      }
-
       // Validate surface references before replacing the editor. A delta must
       // retain the creation and component messages needed to replay the draft.
-      parsedBlocks = this.resolveLayoutUpdate(parsedBlocks);
+      parsedBlocks = this.resolveLayoutUpdate(parsedBlocks, options?.replacesDraft ?? false);
       this.chatState.setPipelineStatus(PipelineStatus.READY);
 
       // Serialize compact JSON for LLM chat history context while keeping
@@ -905,7 +1018,7 @@ export class ChatCoordinator {
    * prompt's examples, this throws. The caller reports it like any other
    * validation failure, and the draft in the editor is left unchanged.
    */
-  private resolveLayoutUpdate(updates: unknown[]): unknown[] {
+  private resolveLayoutUpdate(updates: unknown[], forceReplace = false): unknown[] {
     // Reads `item[command].surfaceId` when `item` is that kind of A2UI message.
     const surfaceId = (item: unknown, command: string): string | undefined => {
       if (!item || typeof item !== 'object' || !(command in item)) {
@@ -920,24 +1033,15 @@ export class ChatCoordinator {
         : undefined;
     };
 
-    // A response that creates a surface is a full replacement; otherwise it
-    // builds on the current draft, when the draft parses.
-    const replacesDraft = updates.some(item => surfaceId(item, 'createSurface') !== undefined);
+    // A response that creates a surface (or replaces a draft across protocol versions)
+    // is a full replacement; otherwise it builds on the current draft, when the draft parses.
+    const replacesDraft =
+      forceReplace || updates.some(item => surfaceId(item, 'createSurface') !== undefined);
     const current = tryParseJsonArray(this.stateSync.activeDraft());
     const base = !replacesDraft && current.success ? current.data : [];
 
     // Surfaces that exist once the base draft has been replayed.
-    const activeSurfaces = new Set<string>();
-    for (const item of base) {
-      const created = surfaceId(item, 'createSurface');
-      const deleted = surfaceId(item, 'deleteSurface');
-      if (created !== undefined) {
-        activeSurfaces.add(created);
-      }
-      if (deleted !== undefined) {
-        activeSurfaces.delete(deleted);
-      }
-    }
+    const activeSurfaces = resolveActiveSurfaceIds(base, {requireCreateSurface: true});
 
     // Replay the response in order, so an update may target a surface created
     // earlier in the same response but not one deleted before it.
@@ -959,6 +1063,13 @@ export class ChatCoordinator {
         if (command === 'deleteSurface') {
           activeSurfaces.delete(id);
         }
+      }
+
+      const crfId = surfaceId(item, 'callRendererFunction');
+      if (crfId !== undefined && !activeSurfaces.has(crfId)) {
+        throw new Error(
+          `Surface validation failed: cannot apply callRendererFunction: surface "${crfId}" does not exist in the current draft. The draft was preserved.`,
+        );
       }
     }
     return [...base, ...updates];

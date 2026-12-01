@@ -21,7 +21,10 @@ import {filter} from 'rxjs/operators';
 import {StartupResolution} from '../startup-resolution/startup-resolution';
 import {EnvironmentContextService} from '../startup-resolution/state/environment-context.service';
 import {AppConfigProvider} from '../../settings/app-config-provider/app-config-provider';
-import {CrossFrameValidator} from '../cross-frame-validator/cross-frame-validator';
+import {
+  CrossFrameValidator,
+  type CatalogHandshakeErrorPayload,
+} from '../cross-frame-validator/cross-frame-validator';
 import {
   PreviewBridgeMessageType,
   McpRequestPayload,
@@ -32,6 +35,7 @@ import type {
   V10CallAgentFunctionPayload,
   V10RendererFunctionResponsePayload,
 } from '../cross-frame-validator/v1-0-wire-validator';
+import {hasPrototypePollution} from '../cross-frame-validator/wire-version-validator';
 import {ErrorLogger, ErrorLogLevel} from '../../debug/error-logger.service';
 import {McpClientManagerService} from '../../mcp/mcp-client-manager.service';
 
@@ -44,6 +48,10 @@ export declare interface MessageEnvelope {
   type: string;
   /** Optional payload attached to the message transaction */
   payload?: unknown;
+  /** Optional render dispatch correlation ID echoed by PreviewBridge */
+  renderId?: string;
+  /** Capability flag announced on RENDERER_READY when PreviewBridge echoes renderId */
+  supportsRenderId?: boolean;
   /** Fully resolved origin URI string of the dispatching sender */
   origin: string;
   /** Epoch millisecond timestamp recording when the message was received */
@@ -62,13 +70,7 @@ export declare interface SendToServerEnvelope<T = SendToServerPayload> {
   timestamp: number;
 }
 
-/**
- * Error payload substituted when an incoming A2UI_CATALOG fails validation or
- * bridge resolution.
- */
-export interface CatalogHandshakeErrorPayload {
-  readonly error: {readonly message: string};
-}
+export type {CatalogHandshakeErrorPayload} from '../cross-frame-validator/cross-frame-validator';
 
 /**
  * What registering a frame does to the default target: the frame that
@@ -164,6 +166,25 @@ export class HostCommunication implements OnDestroy {
   readonly sendToServer$: Observable<SendToServerEnvelope> =
     this.sendToServerSubject.asObservable();
 
+  private readonly windowUnregisteredSubject = new Subject<Window>();
+  /**
+   * Emits a guest window when its last registration is removed, so that work
+   * waiting on that frame can stop instead of timing out. By the time a
+   * subscriber runs, `isRegisteredWindow` already returns false for it. A
+   * window that stays registered through another target, a target that was
+   * never registered and a repeated unregistration do not emit. Clearing the
+   * registry with `registerIframe(null)` emits each window it held. Past
+   * emissions are not replayed to late subscribers.
+   *
+   * A window that is dropped because its element was registered again, or
+   * because the element's remembered window was replaced in place when a new
+   * document announced itself, does not emit either: the element is still
+   * registered. A handshake waiting on such a window is therefore not
+   * cancelled. If the new document does not announce RENDERER_READY within
+   * the watchdog period, the watchdog error is reported.
+   */
+  readonly windowUnregistered$: Observable<Window> = this.windowUnregisteredSubject.asObservable();
+
   /** Stream of incoming callAgentFunction invocations */
   readonly callAgentFunction$ = this.sendToServer$.pipe(
     filter(
@@ -221,7 +242,7 @@ export class HostCommunication implements OnDestroy {
    * inside the message would make the send throw.
    */
   private readonly outboundMessageBuffer: Array<{
-    message: {type: PreviewBridgeMessageType; payload?: unknown};
+    message: {type: PreviewBridgeMessageType; payload?: unknown; renderId?: string};
     target?: HTMLIFrameElement | Window | null;
   }> = [];
 
@@ -284,6 +305,27 @@ export class HostCommunication implements OnDestroy {
     );
   }
 
+  private isAllowedExpectedOrigin(origin: string): boolean {
+    const expectedUrl = this.startupResolution.getResolvedRendererUrl();
+    if (!expectedUrl) {
+      return false;
+    }
+    try {
+      const expectedOrigin = this.environmentContext.resolveRendererUrl(expectedUrl).origin;
+      return origin === expectedOrigin;
+    } catch {
+      return false;
+    }
+  }
+
+  private dropIfPrototypePolluted(type: string, payload: unknown): boolean {
+    if (payload && typeof payload === 'object' && hasPrototypePollution(payload)) {
+      this.logger.warn(`Dropped prototype-polluted ${type} envelope`);
+      return true;
+    }
+    return false;
+  }
+
   private readonly messageListener = (event: MessageEvent) => {
     if (!this.hasRegisteredTarget()) {
       const isBridgeMessage =
@@ -292,17 +334,7 @@ export class HostCommunication implements OnDestroy {
         Object.values(PreviewBridgeMessageType).includes(event.data.type);
 
       if (event.data?.type === PreviewBridgeMessageType.CONSOLE_LOG) {
-        const expectedUrl = this.startupResolution.getResolvedRendererUrl();
-        if (!expectedUrl) {
-          return;
-        }
-
-        try {
-          const expectedOrigin = this.environmentContext.resolveRendererUrl(expectedUrl).origin;
-          if (event.origin !== expectedOrigin) {
-            return;
-          }
-        } catch {
+        if (!this.isAllowedExpectedOrigin(event.origin)) {
           return;
         }
 
@@ -313,6 +345,9 @@ export class HostCommunication implements OnDestroy {
           timestamp: Date.now(),
           sourceWindow: (event.source as Window) ?? null,
         };
+        if (this.dropIfPrototypePolluted(envelope.type, envelope.payload)) {
+          return;
+        }
         this.handleConsoleLog(event.data.payload);
         this.messageStreamSubject.next(envelope);
         return;
@@ -338,30 +373,31 @@ export class HostCommunication implements OnDestroy {
       return;
     }
 
-    const expectedUrl = this.startupResolution.getResolvedRendererUrl();
-    if (!expectedUrl) {
-      return;
-    }
-
-    try {
-      const expectedOrigin = this.environmentContext.resolveRendererUrl(expectedUrl).origin;
-      if (event.origin !== expectedOrigin) {
-        return;
-      }
-    } catch (err) {
+    if (!this.isAllowedExpectedOrigin(event.origin)) {
       return;
     }
 
     const data = event.data;
     if (data && typeof data === 'object' && data.type) {
       const type = data.type as string;
-      const envelope: MessageEnvelope = {
+      let envelope: MessageEnvelope = {
         type,
         payload: data.payload,
+        ...(typeof data.renderId === 'string' && data.renderId ? {renderId: data.renderId} : {}),
+        ...(data.supportsRenderId === true ? {supportsRenderId: true} : {}),
         origin: event.origin,
         timestamp: Date.now(),
         sourceWindow: (event.source as Window) ?? null,
       };
+      // Allow A2UI_CATALOG through to CrossFrameValidator below so polluted/malformed
+      // catalog frames synthesize a CatalogHandshakeErrorPayload instead of stalling
+      // the handshake until the 5s catalog watchdog fires.
+      if (
+        type !== PreviewBridgeMessageType.A2UI_CATALOG &&
+        this.dropIfPrototypePolluted(type, envelope.payload)
+      ) {
+        return;
+      }
       const sourceWindow = envelope.sourceWindow ?? null;
       if (type === PreviewBridgeMessageType.RENDERER_READY && sourceWindow) {
         this.markWindowReady(sourceWindow);
@@ -378,6 +414,9 @@ export class HostCommunication implements OnDestroy {
       }
 
       if (type === PreviewBridgeMessageType.MCP_REQUEST) {
+        if (!CrossFrameValidator.validateIncomingMessage(envelope, undefined, this.logger)) {
+          return;
+        }
         // A frame that calls tools is evidently up, even if its RENDERER_READY
         // was missed; treat it exactly like a handshake so anything queued for
         // it does not wait for some other frame's RENDERER_READY.
@@ -460,7 +499,7 @@ export class HostCommunication implements OnDestroy {
           const errorPayload: CatalogHandshakeErrorPayload = {
             error: {message: errors[0] ?? 'Malformed A2UI_CATALOG payload.'},
           };
-          envelope.payload = errorPayload;
+          envelope = {...envelope, payload: errorPayload};
         }
       }
 
@@ -544,7 +583,11 @@ export class HostCommunication implements OnDestroy {
     return this.iframeElement ? this.iframeElement.contentWindow : this.iframeWindow;
   }
 
-  private isRegisteredWindow(targetWindow: Window): boolean {
+  /**
+   * Returns whether `targetWindow` is currently registered as a live guest
+   * frame or window target in this service.
+   */
+  isRegisteredWindow(targetWindow: Window): boolean {
     if (this.registeredWindows.has(targetWindow)) {
       return true;
     }
@@ -684,6 +727,13 @@ export class HostCommunication implements OnDestroy {
     defaultTarget = DefaultTarget.REPLACE,
   ): void {
     if (!target) {
+      const unregisteredWindows = new Set<Window>(this.registeredWindows);
+      for (const iframe of this.registeredIframes) {
+        const iframeWindow = this.iframeWindows.get(iframe) ?? iframe.contentWindow;
+        if (iframeWindow) {
+          unregisteredWindows.add(iframeWindow);
+        }
+      }
       this.outboundMessageBuffer.length = 0;
       this.iframeElement = null;
       this.iframeWindow = null;
@@ -694,6 +744,9 @@ export class HostCommunication implements OnDestroy {
       this.readyWindows.clear();
       this.earlyMessageBuffer.length = 0;
       this.isRendererReadySignal.set(false);
+      for (const unregisteredWindow of unregisteredWindows) {
+        this.windowUnregisteredSubject.next(unregisteredWindow);
+      }
       return;
     }
 
@@ -751,8 +804,10 @@ export class HostCommunication implements OnDestroy {
     if (!target) return;
     let targetWindow: Window | null = null;
     let wasDefaultTarget = false;
+    let wasRegistered = false;
     if (this.isIframeElement(target)) {
       targetWindow = this.iframeWindows.get(target) ?? target.contentWindow;
+      wasRegistered = targetWindow !== null && this.isRegisteredWindow(targetWindow);
       this.iframeWindows.delete(target);
       this.registeredIframes.delete(target);
       if (this.iframeElement === target) {
@@ -768,6 +823,7 @@ export class HostCommunication implements OnDestroy {
     } else {
       // Target is a direct Window reference (e.g. external popout or window-only test target).
       targetWindow = target;
+      wasRegistered = this.isRegisteredWindow(target);
       this.registeredWindows.delete(target);
       if (this.iframeWindow === target) {
         wasDefaultTarget = true;
@@ -799,20 +855,25 @@ export class HostCommunication implements OnDestroy {
         this.flushOutboundMessages();
       }
     }
+    // Last, so that subscribers observe the registry in its final state.
+    if (targetWindow && wasRegistered && !this.isRegisteredWindow(targetWindow)) {
+      this.windowUnregisteredSubject.next(targetWindow);
+    }
   }
 
   /**
    * Validates and dispatches a structured postMessage payload to the registered guest frame.
    * @param message Structured message payload
    * @param target Optional explicit target iframe element or window reference
+   * @returns `true` if posted or queued in the outbound buffer; `false` if rejected or undeliverable
    */
   sendMessage(
-    message: {type: PreviewBridgeMessageType; payload?: unknown},
+    message: {type: PreviewBridgeMessageType; payload?: unknown; renderId?: string},
     target?: HTMLIFrameElement | Window | null,
-  ): void {
+  ): boolean {
     if (!CrossFrameValidator.validateOutgoingMessage(message, undefined, this.logger)) {
       this.logger.error('Blocked dispatch of malformed message type...', message);
-      return;
+      return false;
     }
 
     // Callers can run inside effects (GuestFrame's payload effect, this
@@ -823,14 +884,14 @@ export class HostCommunication implements OnDestroy {
     if (!untracked(() => this.isTargetReady(target))) {
       this.logger.info('Queueing outbound message; renderer is not yet ready.', message);
       this.outboundMessageBuffer.push({message, target});
-      return;
+      return true;
     }
 
     const targetWindow = this.resolveTargetWindow(target);
-    if (!targetWindow) return;
+    if (!targetWindow) return false;
 
     const expectedUrl = this.startupResolution.getResolvedRendererUrl();
-    if (!expectedUrl) return;
+    if (!expectedUrl) return false;
 
     try {
       const targetOrigin = this.environmentContext.resolveRendererUrl(expectedUrl).origin;
@@ -844,8 +905,10 @@ export class HostCommunication implements OnDestroy {
           sourceWindow: targetWindow,
         });
       }
+      return true;
     } catch (err) {
       // Ignore malformed URL
+      return false;
     }
   }
 
@@ -888,12 +951,19 @@ export class HostCommunication implements OnDestroy {
    * Helper utility dispatching a RENDER_A2UI layout array to the preview renderer.
    * @param payload Array of layout nodes or configuration objects
    * @param target Optional explicit target iframe element or window reference
+   * @param renderId Optional dispatch ID echoed by PreviewBridge on render completion
+   * @returns `true` if posted or queued; `false` if rejected or undeliverable
    */
-  sendRenderA2UI(payload: unknown[], target?: HTMLIFrameElement | Window | null): void {
-    this.sendMessage(
+  sendRenderA2UI(
+    payload: unknown[],
+    target?: HTMLIFrameElement | Window | null,
+    renderId?: string,
+  ): boolean {
+    return this.sendMessage(
       {
         type: PreviewBridgeMessageType.RENDER_A2UI,
         payload: payload,
+        ...(renderId !== undefined ? {renderId} : {}),
       },
       target,
     );
@@ -920,6 +990,7 @@ export class HostCommunication implements OnDestroy {
     this.hasExplicitDefaultTarget = false;
     this.messageStreamSubject.complete();
     this.sendToServerSubject.complete();
+    this.windowUnregisteredSubject.complete();
     if (typeof window !== 'undefined') {
       window.removeEventListener('message', this.messageListener);
     }
