@@ -56,7 +56,6 @@ import {ErrorLogger, TaggedLogger} from '../debug/error-logger.service';
 import {GalleryLauncher} from './gallery-launcher';
 import {UsageTrackingService} from '../usage-tracking/usage-tracking.service';
 import {MonacoEditor} from '../shared/monaco-editor/monaco-editor';
-import {validatePayloadProtocolVersion} from '../preview/protocol-version-mismatch';
 import {PropertyEditor} from '../shared/property-editor/property-editor';
 import {gatePayloadDispatch} from '../preview/payload-protocol-resolution';
 
