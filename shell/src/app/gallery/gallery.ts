@@ -59,8 +59,6 @@ import {MonacoEditor} from '../shared/monaco-editor/monaco-editor';
 import {PropertyEditor} from '../shared/property-editor/property-editor';
 import {gatePayloadDispatch} from '../preview/payload-protocol-resolution';
 
-type PropertyPath = ReadonlyArray<string | number>;
-
 interface ExampleDraft {
   text: string;
   preset: ComponentUsage | null;
