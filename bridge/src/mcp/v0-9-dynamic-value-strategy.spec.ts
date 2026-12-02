@@ -22,7 +22,11 @@ import {
   isFunctionCall,
   resolveDynamicValueDeep,
 } from './v0-9-dynamic-value-strategy.js';
-import type {DynamicValueContext} from './dynamic-value-strategy.js';
+import {
+  hasPrototypePollution,
+  MAX_RESOLUTION_DEPTH,
+  type DynamicValueContext,
+} from './dynamic-value-strategy.js';
 
 describe('V09DynamicValueStrategy', () => {
   const strategy = new V09DynamicValueStrategy();
@@ -149,6 +153,44 @@ describe('V09DynamicValueStrategy', () => {
       expect(resolved).toBeDefined();
     });
 
+    it('fails closed on structures at or exceeding maximum recursion depth with prototype pollution keys', () => {
+      const pollutedLeaf = JSON.parse(
+        '{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":{"y":1},"safe":1}',
+      );
+      let deepObj: unknown = pollutedLeaf;
+      for (let i = 0; i < MAX_RESOLUTION_DEPTH + 5; i++) {
+        deepObj = {child: deepObj};
+      }
+      const resolvedObj = strategy.resolveDynamicValueDeep(deepObj, mockContext);
+      expect(hasPrototypePollution(resolvedObj, 200)).toBe(false);
+
+      let cursor = resolvedObj as Record<string, unknown>;
+      for (let i = 0; i < MAX_RESOLUTION_DEPTH; i++) {
+        cursor = cursor['child'] as Record<string, unknown>;
+      }
+      expect(cursor).toEqual({});
+
+      let deepArr: unknown = [pollutedLeaf];
+      for (let i = 0; i < MAX_RESOLUTION_DEPTH; i++) {
+        deepArr = {child: deepArr};
+      }
+      const resolvedArr = strategy.resolveDynamicValueDeep(deepArr, mockContext);
+      expect(hasPrototypePollution(resolvedArr, 200)).toBe(false);
+
+      let arrCursor = resolvedArr as Record<string, unknown>;
+      for (let i = 0; i < MAX_RESOLUTION_DEPTH; i++) {
+        arrCursor = arrCursor['child'] as Record<string, unknown>;
+      }
+      expect(arrCursor).toEqual([]);
+
+      expect(
+        strategy.resolveDynamicValueDeep(pollutedLeaf, mockContext, MAX_RESOLUTION_DEPTH),
+      ).toEqual({});
+      expect(
+        strategy.resolveDynamicValueDeep([pollutedLeaf], mockContext, MAX_RESOLUTION_DEPTH),
+      ).toEqual([]);
+    });
+
     it('passes through Promises without blocking', () => {
       const promise = Promise.resolve('async');
       expect(strategy.resolveDynamicValueDeep(promise, mockContext)).toBe(promise);
@@ -162,6 +204,43 @@ describe('V09DynamicValueStrategy', () => {
       );
       expect(result).toEqual({call: 'passthroughFn', args: {}, returnType: 'any'});
       expect(resolveSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('strips prototype pollution keys from unchanged passthrough calls and extra v0.9 properties while calling resolveDynamicValue once', () => {
+      const resolveSpy = vi.fn((v: unknown) => v);
+      const inputWithDefaults = JSON.parse(
+        '{"call":"passthroughFn","args":{"__proto__":{"polluted":true},"constructor":{"x":1},"nested":[{"prototype":"bad","ok":2}],"ok":1}}',
+      );
+      const resultWithDefaults = strategy.resolveDynamicValueDeep(inputWithDefaults, {
+        resolveDynamicValue: resolveSpy,
+      });
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+      expect(hasPrototypePollution(resultWithDefaults)).toBe(false);
+      expect(resultWithDefaults).toEqual({
+        call: 'passthroughFn',
+        args: {nested: [{ok: 2}], ok: 1},
+        returnType: 'any',
+      });
+
+      const inputWithExtraOwnKeys = JSON.parse(
+        '{"call":"passthroughFn","args":{"__proto__":{"polluted":true},"ok":1},"returnType":"string","__proto__":{"topPolluted":true},"constructor":{"z":3},"extra":{"prototype":{"y":2},"kept":true}}',
+      );
+      const resultWithExtra = strategy.resolveDynamicValueDeep(inputWithExtraOwnKeys, {
+        resolveDynamicValue: resolveSpy,
+      });
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+      expect(hasPrototypePollution(resultWithExtra)).toBe(false);
+      expect(resultWithExtra).toEqual({
+        call: 'passthroughFn',
+        args: {ok: 1},
+        returnType: 'string',
+        extra: {kept: true},
+      });
+      const resultRecord = resultWithExtra as Record<string, unknown>;
+      const argsRecord = resultRecord['args'] as Record<string, unknown>;
+      expect(Object.prototype.hasOwnProperty.call(resultRecord, '__proto__')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(resultRecord, 'constructor')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(argsRecord, '__proto__')).toBe(false);
     });
   });
 });

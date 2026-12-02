@@ -87,6 +87,13 @@ export type DynamicExpressionResult =
   {resolved: true; value: unknown; unchanged?: boolean} | {resolved: false};
 
 /**
+ * Expression evaluator that skips dynamic resolution, used on unchanged
+ * passthrough results to sanitize prototype-pollution keys and enforce
+ * `MAX_RESOLUTION_DEPTH` without re-evaluating expressions.
+ */
+const NO_OP_RESOLVE_EXPRESSION = (): DynamicExpressionResult => ({resolved: false});
+
+/**
  * Recursively resolves dynamic values within arrays, objects, and nested nodes
  * using the provided resolution callback while guarding against prototype pollution and stack overflows.
  *
@@ -101,6 +108,12 @@ export function resolveDynamicTree<T = unknown>(
   depth = 0,
 ): T {
   if (depth >= MAX_RESOLUTION_DEPTH) {
+    if (Array.isArray(value)) {
+      return [] as unknown as T;
+    }
+    if (typeof value === 'object' && value !== null) {
+      return {} as unknown as T;
+    }
     return value as T;
   }
   if (!isRecord(value) && !Array.isArray(value)) {
@@ -117,7 +130,9 @@ export function resolveDynamicTree<T = unknown>(
   const exprResult = resolveExpression(value);
   if (exprResult.resolved) {
     if (exprResult.unchanged || exprResult.value === value) {
-      return exprResult.value as unknown as T;
+      // Skip expression re-evaluation while still stripping prototype-pollution keys
+      // and enforcing MAX_RESOLUTION_DEPTH across nested args/extra properties.
+      return resolveDynamicTree<T>(exprResult.value, NO_OP_RESOLVE_EXPRESSION, depth);
     }
     return resolveDynamicTree(exprResult.value, resolveExpression, depth + 1);
   }
