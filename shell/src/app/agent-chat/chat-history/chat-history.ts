@@ -18,6 +18,7 @@ import {
   AfterViewChecked,
   Component,
   ElementRef,
+  computed,
   effect,
   input,
   output,
@@ -82,6 +83,11 @@ export class A2aChatHistory implements AfterViewChecked {
   readonly inlineRenderStateReset = output<Window>();
   /** Emitted when an inline message surface replaces, reloads, or destroys its document. */
   readonly inlineDocumentReset = output<Window>();
+
+  /** Whether an agent is currently connected and ready for conversation. */
+  protected readonly isAgentConnected = computed(() =>
+    Boolean(this.agentInfo() || this.agentCard()),
+  );
 
   protected readonly scrollContainerRef = viewChild<ElementRef<HTMLDivElement>>('scrollContainer');
 
