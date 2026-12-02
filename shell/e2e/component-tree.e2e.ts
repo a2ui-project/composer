@@ -109,13 +109,12 @@ test.describe('Component Tree Panel', () => {
       .toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            updateComponents: expect.objectContaining({
+            createSurface: expect.objectContaining({
               components: expect.arrayContaining([
                 {
                   id: 'book_button_text',
                   component: 'Text',
                   text: 'Book Now',
-                  variant: 'body',
                 },
               ]),
             }),
