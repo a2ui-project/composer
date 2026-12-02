@@ -32,6 +32,49 @@ export function isPrototypePollutionKey(key: string): boolean {
   return key === '__proto__' || key === 'constructor' || key === 'prototype';
 }
 
+/**
+ * Checks whether a value or any of its nested structures contains prototype
+ * pollution keys ('__proto__', 'constructor', 'prototype'), non-plain object prototypes,
+ * or nesting exceeding `maxDepth`.
+ *
+ * @param val The value to inspect.
+ * @param maxDepth Maximum recursion depth to guard against circular or deeply nested structures.
+ * @returns `true` if prototype pollution or excessive depth is detected, `false` otherwise.
+ */
+export function hasPrototypePollution(val: unknown, maxDepth = 64): boolean {
+  if (!val || typeof val !== 'object') {
+    return false;
+  }
+  if (maxDepth <= 0) {
+    return true;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      if (hasPrototypePollution(item, maxDepth - 1)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const obj = val as Record<string, unknown>;
+  const proto = Object.getPrototypeOf(obj);
+  if (proto !== Object.prototype && proto !== null) {
+    return true;
+  }
+  for (const prop of Object.getOwnPropertyNames(obj)) {
+    if (isPrototypePollutionKey(prop)) {
+      return true;
+    }
+  }
+  for (const key of Object.keys(obj)) {
+    const child = obj[key];
+    if (child && typeof child === 'object' && hasPrototypePollution(child, maxDepth - 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Checks whether a value is a non-null, non-array object. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

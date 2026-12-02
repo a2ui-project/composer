@@ -18,7 +18,7 @@ import {describe, it, expect, vi} from 'vitest';
 import {DataContext, DataModel, Catalog, createFunctionImplementation} from '@a2ui/web_core/v1_0';
 import {z} from 'zod/v3';
 import {V10DynamicValueStrategy, v10DynamicValueStrategy} from './v1-0-dynamic-value-strategy.js';
-import type {DynamicValueContext} from './dynamic-value-strategy.js';
+import {hasPrototypePollution, type DynamicValueContext} from './dynamic-value-strategy.js';
 
 describe('V10DynamicValueStrategy', () => {
   const strategy = new V10DynamicValueStrategy();
@@ -227,6 +227,68 @@ describe('V10DynamicValueStrategy', () => {
       );
       expect(result).toEqual({['@call']: 'passthroughFn', ['args']: {}});
       expect(resolveSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('hasPrototypePollution', () => {
+    it('returns false for primitives, null, undefined, plain objects, and Object.create(null)', () => {
+      expect(hasPrototypePollution(null)).toBe(false);
+      expect(hasPrototypePollution(undefined)).toBe(false);
+      expect(hasPrototypePollution('hello')).toBe(false);
+      expect(hasPrototypePollution(42)).toBe(false);
+      expect(hasPrototypePollution(true)).toBe(false);
+      expect(hasPrototypePollution({a: 1, nested: {b: [1, 'two', {c: true}]}})).toBe(false);
+
+      const nullProto = Object.create(null) as Record<string, unknown>;
+      nullProto['safe'] = 'value';
+      expect(hasPrototypePollution(nullProto)).toBe(false);
+    });
+
+    it('detects top-level own __proto__, constructor, and prototype keys', () => {
+      const protoPayload = JSON.parse('{"__proto__": {"isAdmin": true}}');
+      expect(hasPrototypePollution(protoPayload)).toBe(true);
+      expect(hasPrototypePollution({['constructor']: {prototype: {}}})).toBe(true);
+      expect(hasPrototypePollution({['prototype']: {}})).toBe(true);
+    });
+
+    it('detects non-enumerable own prototype pollution properties', () => {
+      const hidden = {};
+      Object.defineProperty(hidden, 'constructor', {
+        value: 'tampered',
+        enumerable: false,
+      });
+      expect(hasPrototypePollution(hidden)).toBe(true);
+    });
+
+    it('detects nested prototype pollution inside objects and arrays', () => {
+      const nestedObj = JSON.parse('{"updateDataModel": {"value": {"__proto__": {"x": 1}}}}');
+      expect(hasPrototypePollution(nestedObj)).toBe(true);
+
+      const nestedArr = {items: [{safe: 1}, JSON.parse('{"__proto__": {"polluted": true}}')]};
+      expect(hasPrototypePollution(nestedArr)).toBe(true);
+
+      const arrayWithPollutedConstructor = [{nested: [{['prototype']: 'bad'}]}];
+      expect(hasPrototypePollution(arrayWithPollutedConstructor)).toBe(true);
+    });
+
+    it('detects non-plain object prototypes', () => {
+      const customProto = Object.create({inherited: 1});
+      expect(hasPrototypePollution(customProto)).toBe(true);
+      expect(hasPrototypePollution(new Date())).toBe(true);
+    });
+
+    it('rejects structures exceeding maxDepth = 64', () => {
+      let deepObj: Record<string, unknown> = {leaf: 'ok'};
+      for (let i = 0; i < 65; i++) {
+        deepObj = {child: deepObj};
+      }
+      expect(hasPrototypePollution(deepObj)).toBe(true);
+
+      let safeDeepObj: Record<string, unknown> = {leaf: 'ok'};
+      for (let i = 0; i < 62; i++) {
+        safeDeepObj = {child: safeDeepObj};
+      }
+      expect(hasPrototypePollution(safeDeepObj)).toBe(false);
     });
   });
 });
