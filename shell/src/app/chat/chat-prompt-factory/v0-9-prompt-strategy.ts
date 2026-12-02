@@ -30,6 +30,7 @@ import {
   IconSupport,
   serializeCatalogForPrompt,
   collectLocalDefRefs,
+  formatCustomInstructionsSection,
   formatMcpToolsMarkdown,
   buildMultimodalGuidelinesSection,
 } from './prompt-strategy-helpers';
@@ -53,10 +54,7 @@ export class V09PromptStrategy implements PromptProtocolStrategy {
     const catalog = options.activeCatalog ?? options.activeCatalogs?.[0] ?? null;
     const activeServers = options.activeServers ?? [];
     const mcpInstructions = this.buildMcpInstructions(activeServers);
-    const customInstructionsText = options.customInstructions?.trim() ?? '';
-    const customPromptSuffix = customInstructionsText
-      ? `\n\n## Custom User Instructions\n\n${customInstructionsText}`
-      : '';
+    const customPromptSuffix = formatCustomInstructionsSection(options.customInstructions);
 
     const trailingSuffix = buildPromptTrailingSuffix(this, options);
 

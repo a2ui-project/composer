@@ -329,7 +329,7 @@ test.describe('E2E Workspace User Journey', () => {
       const sysDialog = page.locator('a2ui-composer-system-instructions-dialog');
       await expect(sysDialog).toBeVisible();
       await expect(sysDialog.locator('.instructions-textarea')).toHaveValue(
-        /## Custom User Instructions\s+Always use compact spacing and high-contrast cards\./,
+        /## Custom User Instructions\s+<custom_instructions>\s+Always use compact spacing and high-contrast cards\.\s+<\/custom_instructions>/,
       );
       await sysDialog.getByRole('button', {name: 'Close'}).click();
       await expect(sysDialog).toBeHidden();
@@ -351,7 +351,7 @@ test.describe('E2E Workspace User Journey', () => {
       await expectCustomInstructionsLabel('Custom Instructions: Compact Theme v2');
       await openSystemInstructions();
       await expect(sysDialog.locator('.instructions-textarea')).toHaveValue(
-        /## Custom User Instructions\s+Updated: strictly use compact spacing and dark elevation\./,
+        /## Custom User Instructions\s+<custom_instructions>\s+Updated: strictly use compact spacing and dark elevation\.\s+<\/custom_instructions>/,
       );
       await sysDialog.getByRole('button', {name: 'Close'}).click();
 
