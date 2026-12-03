@@ -21,14 +21,21 @@ import {
   ComponentRef,
   Type,
   ChangeDetectorRef,
+  Binding,
   OutputRefSubscription,
   inject,
+  inputBinding,
+  linkedSignal,
+  outputBinding,
+  signal,
 } from '@angular/core';
 import {ErrorLogger} from '../../debug/error-logger.service';
 import {AddPanelOptions, DockviewComponent} from 'dockview-core';
 import {LocalStorageInteractions} from '../../storage/local-storage-interactions/local-storage-interactions';
 import {LocalStorageKey} from '../../storage/models/local-storage-keys';
 import {CHAT_PANEL_COMPONENT} from '../../chat/chat-panel/chat-panel-component.token';
+import {ChatState} from '../../chat/chat-state/chat-state';
+import {StateSync} from '../../chat/state-sync/state-sync';
 import {RawFrame} from '../../preview/raw/raw-frame';
 import {RenderedFrame, RenderedFrameSizing} from '../../preview/rendered/rendered-frame';
 import {DefaultTarget} from '../host-communication/host-communication';
@@ -37,6 +44,7 @@ import {Events} from '../../debug/events/events';
 import {Errors} from '../../debug/errors/errors';
 import {RawMessages} from '../../debug/raw-messages/raw-messages';
 import {ComponentTree} from '../../debug/component-tree/component-tree';
+import {PropertyEditor} from '../../shared/property-editor/property-editor';
 import {PendingRpcRegistry} from '../../debug/events/pending-rpc-registry';
 import {ComposerPanelId} from './composer-panel-id';
 
@@ -105,12 +113,12 @@ export interface DockviewManagerInitOptions {
  *
  * Layout Architecture:
  * - **Gemini Assistant (Chat)**: Left vertical panel, constrained initially to <= 1/3 viewport width.
- * - **Rendered A2UI Preview & A2UI JSON Editor**: Central workspace area split to the right of Chat.
- *   Both panels share the same tab group (`direction: 'within'`), with "Rendered A2UI Preview"
- *   active by default and "A2UI JSON Editor" tabbed behind it (`inactive: true`).
+ * - **Rendered A2UI Preview, A2UI JSON Editor & Component Tree**: Central workspace area split to the
+ *   right of Chat. All three panels share the same tab group (`direction: 'within'`), with
+ *   "Rendered A2UI Preview" active by default and the others tabbed behind it (`inactive: true`).
  * - **Debug Drawer**: Bottom drawer positioned below the Preview (`direction: 'below'`), occupying ~28%
- *   of container height. Combines "Data Model" (initially active), "Events", "Errors", and "Raw Messages"
- *   in a single tabbed group (`direction: 'within'`, `inactive: true`).
+ *   of container height. Combines "Data Model" (initially active), "Events", "Errors", "Raw Messages",
+ *   and "Property Editor" in a single tabbed group (`direction: 'within'`, `inactive: true`).
  */
 @Injectable()
 export class ComposerDockview {
@@ -120,6 +128,8 @@ export class ComposerDockview {
   private readonly viewContainerRef = inject(ViewContainerRef);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly chatPanelComponent = inject(CHAT_PANEL_COMPONENT);
+  private readonly chatState = inject(ChatState);
+  private readonly stateSync = inject(StateSync);
   private readonly pendingRpcRegistry = inject(PendingRpcRegistry, {optional: true});
 
   private rootEl?: HTMLElement;
@@ -132,6 +142,25 @@ export class ComposerDockview {
   private eventsInstance?: Events;
   private errorsInstance?: Errors;
   private renderedFrameInstance?: RenderedFrame;
+  private readonly componentTreeInstance = signal<ComponentTree | undefined>(undefined);
+  private readonly lastPropertyEdit = signal<{readonly draft: string} | null>(null);
+  private readonly draftRevision = linkedSignal({
+    source: () => ({
+      draft: this.stateSync.activeDraft(),
+      resetNonce: this.stateSync.sessionResetNonce(),
+      propertyEdit: this.lastPropertyEdit(),
+    }),
+    computation: (current, previous): number => {
+      if (!previous) return 0;
+      const isOwnPropertyEdit =
+        current.propertyEdit !== previous.source.propertyEdit &&
+        current.propertyEdit?.draft === current.draft;
+      const shouldBump =
+        current.resetNonce !== previous.source.resetNonce ||
+        (current.draft !== previous.source.draft && !isOwnPropertyEdit);
+      return shouldBump ? previous.value + 1 : previous.value;
+    },
+  });
 
   private resizeObserver?: ResizeObserver;
   private animationFrameId?: number;
@@ -362,6 +391,7 @@ export class ComposerDockview {
    */
   private createPanelComponent(panelId: ComposerPanelId) {
     let type: Type<unknown> | undefined;
+    let bindings: Binding[] | undefined;
     switch (panelId) {
       case ComposerPanelId.Chat:
         type = this.chatPanelComponent;
@@ -387,6 +417,10 @@ export class ComposerDockview {
       case ComposerPanelId.ComponentTree:
         type = ComponentTree;
         break;
+      case ComposerPanelId.PropertyEditor:
+        type = PropertyEditor;
+        bindings = this.getPropertyEditorBindings();
+        break;
     }
 
     if (!type) {
@@ -397,7 +431,7 @@ export class ComposerDockview {
       };
     }
 
-    const componentRef = this.viewContainerRef.createComponent(type);
+    const componentRef = this.viewContainerRef.createComponent(type, {bindings});
     this.componentRefs.push(componentRef);
 
     let renderStateResetSub: OutputRefSubscription | undefined;
@@ -420,6 +454,9 @@ export class ComposerDockview {
     if (type === RawMessages) this.rawMessagesInstance = componentRef.instance as RawMessages;
     if (type === Events) this.eventsInstance = componentRef.instance as Events;
     if (type === Errors) this.errorsInstance = componentRef.instance as Errors;
+    if (type === ComponentTree) {
+      this.componentTreeInstance.set(componentRef.instance as ComponentTree);
+    }
 
     return {
       element: componentRef.location.nativeElement,
@@ -449,10 +486,41 @@ export class ComposerDockview {
           this.renderedFrameInstance = undefined;
           this.options?.onPreviewPanelDisposed?.(win);
         }
+        if (componentRef.instance === this.componentTreeInstance()) {
+          this.componentTreeInstance.set(undefined);
+        }
         componentRef.destroy();
         this.componentRefs = this.componentRefs.filter(r => r !== componentRef);
       },
     };
+  }
+
+  private getPropertyEditorBindings(): Binding[] {
+    return [
+      inputBinding('component', () => this.componentTreeInstance()?.selectedComponent() ?? null),
+      inputBinding('resetKey', () => {
+        const selected = this.componentTreeInstance()?.selected();
+        return selected ? `${selected.surfaceId}:${selected.key}:${this.draftRevision()}` : null;
+      }),
+      inputBinding('disabled', () => this.chatState.isProgrammaticStreamActive()),
+      inputBinding('emptyMessage', () => {
+        const tree = this.componentTreeInstance();
+        if (tree?.parseError()) {
+          return 'Fix the A2UI JSON to inspect component properties.';
+        }
+        const selected = tree?.selected();
+        if (selected && !tree?.selectedComponent()) {
+          return `Component #${selected.id} is not defined in surface "${selected.surfaceId}".`;
+        }
+        return 'Select a component to inspect its properties.';
+      }),
+      inputBinding('showHeader', () => true),
+      inputBinding('showStatus', () => true),
+      outputBinding<Record<string, unknown>>('componentChange', updatedComponent => {
+        this.componentTreeInstance()?.updateSelectedComponent(updatedComponent);
+        this.lastPropertyEdit.set({draft: this.stateSync.activeDraft()});
+      }),
+    ];
   }
 
   /**
@@ -467,10 +535,11 @@ export class ComposerDockview {
    *
    * Layout Design:
    * 1. **Chat Panel (Gemini Assistant)**: Anchored left. Width <= 1/3 viewport (`chatWidth`).
-   * 2. **Rendered A2UI Preview & A2UI JSON Editor**: Placed right of Chat. Both are tabbed together
-   *    (`direction: 'within'`), with Rendered active and JSON Editor `inactive: true`.
+   * 2. **Rendered A2UI Preview, A2UI JSON Editor & Component Tree**: Placed right of Chat. Tabbed
+   *    together (`direction: 'within'`), with Rendered active and the others `inactive: true`.
    * 3. **Debug Drawer Group**: Placed below Rendered Preview (`direction: 'below'`), sized to ~28%
-   *    container height. Houses Data Model (active), Events, Errors, and Raw Messages (`inactive: true`).
+   *    container height. Houses Data Model (active), Events, Errors, Raw Messages, and Property Editor
+   *    (`inactive: true`).
    *
    * @param width Viewport width in pixels.
    * @param height Viewport height in pixels.
@@ -603,6 +672,16 @@ export class ComposerDockview {
       id: ComposerPanelId.RawMessages,
       component: ComposerPanelId.RawMessages,
       title: 'Raw Messages',
+      position: {
+        direction: 'within',
+        referencePanel: ComposerPanelId.DataModel,
+      },
+      inactive: true,
+    });
+    addPanel({
+      id: ComposerPanelId.PropertyEditor,
+      component: ComposerPanelId.PropertyEditor,
+      title: 'Property Editor',
       position: {
         direction: 'within',
         referencePanel: ComposerPanelId.DataModel,

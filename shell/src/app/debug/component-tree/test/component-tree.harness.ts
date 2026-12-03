@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {ComponentHarness} from '@angular/cdk/testing';
+import {ComponentHarness, TestKey} from '@angular/cdk/testing';
 import {MatTooltipHarness} from '@angular/material/tooltip/testing';
 
 /**
@@ -28,6 +28,21 @@ export interface ComponentTreeRowSummary {
   readonly missing: boolean;
   readonly cycle: boolean;
   readonly expanded: boolean | null;
+  readonly selected: boolean;
+  readonly level: number | null;
+  readonly tabIndex: number | null;
+  readonly focused: boolean;
+  readonly hasNestedInteractive: boolean;
+  readonly toggleAriaHidden: string | null;
+}
+
+/**
+ * Snapshot of a `role="tree"` section in the ComponentTree panel.
+ */
+export interface ComponentTreeSectionSummary {
+  readonly label: string | null;
+  readonly rowIds: readonly string[];
+  readonly tabStops: readonly string[];
 }
 
 /**
@@ -42,6 +57,7 @@ export class ComponentTreeHarness extends ComponentHarness {
     '.surface-header .badge.warn',
   );
   private readonly getUnreachableHeaderElement = this.locatorForOptional('.unreachable-header');
+  private readonly getTreeHarnesses = this.locatorForAll(ComponentTreeSectionHarness);
   private readonly getRowHarnesses = this.locatorForAll(ComponentTreeRowHarness);
   private readonly getRowTooltips = this.locatorForAll(
     MatTooltipHarness.with({selector: '.tree-row'}),
@@ -78,6 +94,14 @@ export class ComponentTreeHarness extends ComponentHarness {
   }
 
   /**
+   * Returns structured summaries of all rendered `role="tree"` sections in display order.
+   */
+  async getTrees(): Promise<ComponentTreeSectionSummary[]> {
+    const trees = await this.getTreeHarnesses();
+    return Promise.all(trees.map(tree => tree.getSummary()));
+  }
+
+  /**
    * Returns structured summaries of all rendered tree rows in pre-order display sequence.
    */
   async getRows(): Promise<ComponentTreeRowSummary[]> {
@@ -94,7 +118,42 @@ export class ComponentTreeHarness extends ComponentHarness {
   }
 
   /**
-   * Clicks the expand/collapse toggle button on the matching `#id` row (at the given occurrence).
+   * Returns the `#id` label of the currently focused tree row, or null if none is focused.
+   */
+  async getFocusedRowId(): Promise<string | null> {
+    const rows = await this.getRows();
+    return rows.find(row => row.focused)?.id ?? null;
+  }
+
+  /**
+   * Clicks the matching `#id` row (at the given occurrence) to select it.
+   */
+  async selectRow(id: string, occurrence = 0): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].select();
+  }
+
+  /**
+   * Focuses the matching `#id` row (at the given occurrence).
+   */
+  async focusRow(id: string, occurrence = 0): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].focus();
+  }
+
+  /**
+   * Focuses the matching `#id` row (at the given occurrence) and dispatches the given key.
+   */
+  async pressKeyOnRow(id: string, key: string | TestKey, occurrence = 0): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].pressKey(key);
+  }
+
+  /**
+   * Clicks the expand/collapse toggle on the matching `#id` row (at the given occurrence).
    */
   async toggleRow(id: string, occurrence = 0): Promise<void> {
     const index = await this.findRowIndex(id, occurrence);
@@ -133,6 +192,21 @@ export class ComponentTreeHarness extends ComponentHarness {
   }
 }
 
+class ComponentTreeSectionHarness extends ComponentHarness {
+  static hostSelector = '[role="tree"]';
+
+  private readonly getRowHarnesses = this.locatorForAll(ComponentTreeRowHarness);
+
+  async getSummary(): Promise<ComponentTreeSectionSummary> {
+    const rows = await Promise.all((await this.getRowHarnesses()).map(row => row.getSummary()));
+    return {
+      label: await (await this.host()).getAttribute('aria-label'),
+      rowIds: rows.map(row => row.id),
+      tabStops: rows.filter(row => row.tabIndex === 0).map(row => row.id),
+    };
+  }
+}
+
 class ComponentTreeRowHarness extends ComponentHarness {
   static hostSelector = '.tree-row';
 
@@ -140,7 +214,10 @@ class ComponentTreeRowHarness extends ComponentHarness {
   private readonly getTypeElement = this.locatorFor('.type');
   private readonly getIdElement = this.locatorFor('.id');
   private readonly getBadgeElements = this.locatorForAll('.badge');
-  private readonly getToggleButton = this.locatorForOptional('button.toggle');
+  private readonly getToggleElement = this.locatorForOptional('.toggle');
+  private readonly getNestedInteractiveElements = this.locatorForAll(
+    'button, [role="button"], a[href]',
+  );
 
   async getSummary(): Promise<ComponentTreeRowSummary> {
     const host = await this.host();
@@ -148,9 +225,12 @@ class ComponentTreeRowHarness extends ComponentHarness {
     const typeElement = await this.getTypeElement();
     const idElement = await this.getIdElement();
     const badgeElements = await this.getBadgeElements();
-    const toggleButton = await this.getToggleButton();
+    const toggleElement = await this.getToggleElement();
+    const nestedInteractiveElements = await this.getNestedInteractiveElements();
 
-    const expandedAttr = toggleButton ? await toggleButton.getAttribute('aria-expanded') : null;
+    const expandedAttribute = await host.getAttribute('aria-expanded');
+    const levelAttribute = await host.getAttribute('aria-level');
+    const tabIndexAttribute = await host.getAttribute('tabindex');
 
     return {
       via: viaElement ? await viaElement.text() : null,
@@ -159,7 +239,13 @@ class ComponentTreeRowHarness extends ComponentHarness {
       badges: await Promise.all(badgeElements.map(badge => badge.text())),
       missing: await host.hasClass('missing'),
       cycle: await host.hasClass('cycle'),
-      expanded: expandedAttr === null ? null : expandedAttr === 'true',
+      expanded: expandedAttribute === null ? null : expandedAttribute === 'true',
+      selected: (await host.getAttribute('aria-selected')) === 'true',
+      level: levelAttribute === null ? null : Number(levelAttribute),
+      tabIndex: tabIndexAttribute === null ? null : Number(tabIndexAttribute),
+      focused: await host.isFocused(),
+      hasNestedInteractive: nestedInteractiveElements.length > 0,
+      toggleAriaHidden: toggleElement ? await toggleElement.getAttribute('aria-hidden') : null,
     };
   }
 
@@ -167,11 +253,23 @@ class ComponentTreeRowHarness extends ComponentHarness {
     return (await this.getIdElement()).text();
   }
 
+  async select(): Promise<void> {
+    await (await this.host()).click();
+  }
+
+  async focus(): Promise<void> {
+    await (await this.host()).focus();
+  }
+
+  async pressKey(key: string | TestKey): Promise<void> {
+    await (await this.host()).sendKeys(key);
+  }
+
   async toggle(): Promise<void> {
-    const button = await this.getToggleButton();
-    if (!button) {
-      throw new Error(`Row ${await this.getId()} does not have an expand/collapse toggle button.`);
+    const toggle = await this.getToggleElement();
+    if (!toggle) {
+      throw new Error(`Row ${await this.getId()} does not have an expand/collapse toggle.`);
     }
-    await button.click();
+    await toggle.click();
   }
 }

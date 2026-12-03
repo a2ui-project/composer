@@ -16,7 +16,12 @@
 
 import {describe, it, expect} from 'vitest';
 import {Catalog} from '../../storage/models/catalog-storage.model';
-import {ComponentTreeNode, buildComponentTrees} from './component-tree-builder';
+import {
+  ComponentTreeNode,
+  buildComponentTrees,
+  getSurfaceComponent,
+  updateSurfaceComponent,
+} from './component-tree-builder';
 
 const COMMON = 'https://a2ui.org/specification/v0_9/common_types.json#/$defs';
 
@@ -450,5 +455,216 @@ describe('buildComponentTrees', () => {
       '    child:Text#title',
     ]);
     expect(tree.unreachable).toEqual([]);
+  });
+});
+
+describe('getSurfaceComponent', () => {
+  it('returns the target component from the latest updateComponents message for the surface', () => {
+    const messages = [
+      {version: 'v0.9', createSurface: {surfaceId: 's', catalogId: 'test'}},
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 's',
+          components: [{id: 'title', component: 'Text', text: 'Old'}],
+        },
+      },
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 's',
+          components: [{id: 'title', component: 'Text', text: 'Latest'}],
+        },
+      },
+    ];
+
+    expect(getSurfaceComponent(messages, 's', 'title')).toEqual({
+      id: 'title',
+      component: 'Text',
+      text: 'Latest',
+    });
+  });
+
+  it('returns a component defined inline in v1.0 createSurface.components', () => {
+    const messages = [
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's',
+          components: [
+            {id: 'root', component: 'Card', child: 'title'},
+            {id: 'title', component: 'Text', text: 'Inline'},
+          ],
+        },
+      },
+    ];
+
+    expect(getSurfaceComponent(messages, 's', 'title')).toEqual({
+      id: 'title',
+      component: 'Text',
+      text: 'Inline',
+    });
+  });
+
+  it('returns null when the surface or component does not exist', () => {
+    const messages = surface([{id: 'root', component: 'Column', children: []}]);
+
+    expect(getSurfaceComponent(messages, 'missing-surface', 'root')).toBeNull();
+    expect(getSurfaceComponent(messages, 's', 'missing-component')).toBeNull();
+  });
+});
+
+describe('updateSurfaceComponent', () => {
+  it('replaces the target component in the latest updateComponents message for the surface', () => {
+    const messages = surface([
+      {id: 'root', component: 'Column', children: ['title']},
+      {id: 'title', component: 'Text', text: 'Hi'},
+    ]);
+
+    const updatedMessages = updateSurfaceComponent(messages, 's', 'title', {
+      id: 'title',
+      component: 'Text',
+      text: 'Hello',
+    });
+
+    expect(updatedMessages).toEqual(
+      surface([
+        {id: 'root', component: 'Column', children: ['title']},
+        {id: 'title', component: 'Text', text: 'Hello'},
+      ]),
+    );
+  });
+
+  it('replaces the target component in inline v1.0 createSurface components when not overridden', () => {
+    const messages = [
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's',
+          components: [
+            {id: 'root', component: 'Card', child: 'title'},
+            {id: 'title', component: 'Text', text: 'Hi'},
+          ],
+        },
+      },
+    ];
+
+    const updatedMessages = updateSurfaceComponent(messages, 's', 'title', {
+      id: 'title',
+      component: 'Text',
+      text: 'Hello',
+    });
+
+    expect(updatedMessages).toEqual([
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's',
+          components: [
+            {id: 'root', component: 'Card', child: 'title'},
+            {id: 'title', component: 'Text', text: 'Hello'},
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('updates the latest updateComponents override rather than an earlier inline createSurface component', () => {
+    const messages = [
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's',
+          components: [
+            {id: 'root', component: 'Card', child: 'title'},
+            {id: 'title', component: 'Text', text: 'Initial'},
+          ],
+        },
+      },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 's',
+          components: [{id: 'title', component: 'Text', text: 'Overridden'}],
+        },
+      },
+    ];
+
+    const updatedMessages = updateSurfaceComponent(messages, 's', 'title', {
+      id: 'title',
+      component: 'Text',
+      text: 'Edited',
+    });
+
+    expect(updatedMessages).toEqual([
+      messages[0],
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 's',
+          components: [{id: 'title', component: 'Text', text: 'Edited'}],
+        },
+      },
+    ]);
+  });
+
+  it('does not mutate components from before a surface was recreated', () => {
+    const messages = [
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's',
+          components: [{id: 'title', component: 'Text', text: 'Stale'}],
+        },
+      },
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's',
+          components: [{id: 'root', component: 'Column', children: []}],
+        },
+      },
+    ];
+    const snapshot = structuredClone(messages);
+
+    const updatedMessages = updateSurfaceComponent(messages, 's', 'title', {
+      id: 'title',
+      component: 'Text',
+      text: 'Edited',
+    });
+
+    expect(updatedMessages).toBe(messages);
+    expect(messages).toEqual(snapshot);
+  });
+
+  it('does not mutate components after a surface was deleted', () => {
+    const messages = [
+      ...surface([{id: 'title', component: 'Text', text: 'Hi'}]),
+      {version: 'v0.9', deleteSurface: {surfaceId: 's'}},
+    ];
+    const snapshot = structuredClone(messages);
+
+    const updatedMessages = updateSurfaceComponent(messages, 's', 'title', {
+      id: 'title',
+      component: 'Text',
+      text: 'Edited',
+    });
+
+    expect(updatedMessages).toBe(messages);
+    expect(messages).toEqual(snapshot);
+  });
+
+  it('returns the original messages reference when the component is not found', () => {
+    const messages = surface([{id: 'root', component: 'Column', children: []}]);
+    const snapshot = structuredClone(messages);
+
+    const updatedMessages = updateSurfaceComponent(messages, 's', 'missing', {
+      id: 'missing',
+      component: 'Text',
+      text: 'No-op',
+    });
+
+    expect(updatedMessages).toBe(messages);
+    expect(messages).toEqual(snapshot);
   });
 });

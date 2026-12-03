@@ -421,3 +421,96 @@ function buildSurfaceTree(
     truncated,
   };
 }
+
+/**
+ * Returns the definition of component [componentId] in [surfaceId] from [messages], or null.
+ */
+export function getSurfaceComponent(
+  messages: readonly unknown[],
+  surfaceId: string,
+  componentId: string,
+): Record<string, unknown> | null {
+  return collectSurfaces(messages).get(surfaceId)?.components.get(componentId) ?? null;
+}
+
+function replaceLastMatchingComponent(
+  components: readonly unknown[],
+  componentId: string,
+  updatedComponent: Record<string, unknown>,
+): unknown[] | null {
+  for (let componentIndex = components.length - 1; componentIndex >= 0; componentIndex--) {
+    const component = asRecord(components[componentIndex]);
+    if (component && component['id'] === componentId) {
+      const nextComponents = [...components];
+      nextComponents[componentIndex] = updatedComponent;
+      return nextComponents;
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns a copy of [messages] with component [componentId] in [surfaceId]
+ * replaced by [updatedComponent] in its latest `updateComponents` or inline
+ * `createSurface` message, or [messages] unchanged if no matching component is
+ * found.
+ */
+export function updateSurfaceComponent(
+  messages: readonly unknown[],
+  surfaceId: string,
+  componentId: string,
+  updatedComponent: Record<string, unknown>,
+): readonly unknown[] {
+  for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex--) {
+    const record = asRecord(messages[messageIndex]);
+    if (!record) continue;
+    const deleteSurface = asRecord(record['deleteSurface']);
+    if (deleteSurface && deleteSurface['surfaceId'] === surfaceId) break;
+    const updateComponents = asRecord(record['updateComponents']);
+    if (
+      updateComponents &&
+      updateComponents['surfaceId'] === surfaceId &&
+      Array.isArray(updateComponents['components'])
+    ) {
+      const nextComponents = replaceLastMatchingComponent(
+        updateComponents['components'],
+        componentId,
+        updatedComponent,
+      );
+      if (nextComponents) {
+        const nextMessages = [...messages];
+        nextMessages[messageIndex] = {
+          ...record,
+          updateComponents: {
+            ...updateComponents,
+            components: nextComponents,
+          },
+        };
+        return nextMessages;
+      }
+    }
+    const createSurface = asRecord(record['createSurface']);
+    if (createSurface && createSurface['surfaceId'] === surfaceId) {
+      if (Array.isArray(createSurface['components'])) {
+        const nextComponents = replaceLastMatchingComponent(
+          createSurface['components'],
+          componentId,
+          updatedComponent,
+        );
+        if (nextComponents) {
+          const nextMessages = [...messages];
+          nextMessages[messageIndex] = {
+            ...record,
+            createSurface: {
+              ...createSurface,
+              components: nextComponents,
+            },
+          };
+          return nextMessages;
+        }
+      }
+      break;
+    }
+  }
+  return messages;
+}

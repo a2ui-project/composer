@@ -32,30 +32,50 @@
       </div>
 
       @if (tree.root; as root) {
-        <ng-container
-          [ngTemplateOutlet]="nodeTemplate"
-          [ngTemplateOutletContext]="{$implicit: root, depth: 0}"
-        ></ng-container>
+        <div role="tree" [attr.aria-label]="'Surface ' + tree.surfaceId">
+          <ng-container
+            [ngTemplateOutlet]="nodeTemplate"
+            [ngTemplateOutletContext]="{$implicit: root, surfaceId: tree.surfaceId, depth: 0}"
+          ></ng-container>
+        </div>
       } @else {
         <div class="tree-message">No <code>root</code> component.</div>
       }
 
       @if (tree.unreachable.length > 0) {
         <div class="unreachable-header">Not reachable from <code>root</code></div>
-        @for (node of tree.unreachable; track node.key) {
-          <ng-container
-            [ngTemplateOutlet]="nodeTemplate"
-            [ngTemplateOutletContext]="{$implicit: node, depth: 0}"
-          ></ng-container>
-        }
+        <div
+          role="tree"
+          [attr.aria-label]="'Surface ' + tree.surfaceId + ', not reachable from root'"
+        >
+          @for (node of tree.unreachable; track node.key) {
+            <ng-container
+              [ngTemplateOutlet]="nodeTemplate"
+              [ngTemplateOutletContext]="{$implicit: node, surfaceId: tree.surfaceId, depth: 0}"
+            ></ng-container>
+          }
+        </div>
       }
     </section>
   }
 </div>
 
-<ng-template #nodeTemplate let-node let-depth="depth">
+<ng-template
+  #nodeTemplate
+  let-node
+  let-surfaceId="surfaceId"
+  let-depth="depth"
+  let-parentRow="parentRow"
+>
   <div
+    #row
     class="tree-row"
+    role="treeitem"
+    [attr.aria-level]="depth + 1"
+    [tabindex]="tabIndexFor(surfaceId, node)"
+    [attr.aria-expanded]="node.children.length > 0 ? isExpanded(node) : null"
+    [attr.aria-selected]="isSelected(surfaceId, node)"
+    [class.selected]="isSelected(surfaceId, node)"
     [class.missing]="node.status === 'missing'"
     [class.cycle]="node.status === 'cycle'"
     [style.padding-left.px]="8 + depth * 16"
@@ -63,17 +83,21 @@
     matTooltipPosition="above"
     matTooltipClass="component-tree-tooltip"
     [matTooltipShowDelay]="250"
+    (focus)="onFocus(surfaceId, node)"
+    (click)="selectNode(surfaceId, node, $event)"
+    (keydown.enter)="selectNode(surfaceId, node, $event)"
+    (keydown.space)="selectNode(surfaceId, node, $event)"
+    (keydown.arrowDown)="focusNextNode($event)"
+    (keydown.arrowUp)="focusPreviousNode($event)"
+    (keydown.arrowLeft)="collapseNode(node, parentRow, $event)"
+    (keydown.arrowRight)="expandNode(node, $event)"
+    (keydown.home)="focusFirstNode($event)"
+    (keydown.end)="focusLastNode($event)"
   >
     @if (node.children.length > 0) {
-      <button
-        type="button"
-        class="toggle"
-        [attr.aria-expanded]="isExpanded(node)"
-        [attr.aria-label]="isExpanded(node) ? 'Collapse' : 'Expand'"
-        (click)="toggle(node, $event)"
-      >
+      <span class="toggle" aria-hidden="true" (click)="toggle(node, $event)">
         {{ isExpanded(node) ? '▾' : '▸' }}
-      </button>
+      </span>
     } @else {
       <span class="toggle-spacer"></span>
     }
@@ -99,7 +123,12 @@
     @for (child of node.children; track child.key) {
       <ng-container
         [ngTemplateOutlet]="nodeTemplate"
-        [ngTemplateOutletContext]="{$implicit: child, depth: depth + 1}"
+        [ngTemplateOutletContext]="{
+          $implicit: child,
+          surfaceId: surfaceId,
+          depth: depth + 1,
+          parentRow: row,
+        }"
       ></ng-container>
     }
   }
