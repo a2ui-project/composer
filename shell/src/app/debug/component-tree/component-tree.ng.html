@@ -56,6 +56,9 @@
 <ng-template #nodeTemplate let-node let-depth="depth">
   <div
     class="tree-row"
+    role="treeitem"
+    [attr.aria-level]="depth + 1"
+    [attr.aria-expanded]="node.children.length > 0 ? isExpanded(node) : null"
     [class.missing]="node.status === 'missing'"
     [class.cycle]="node.status === 'cycle'"
     [style.padding-left.px]="8 + depth * 16"
