@@ -141,6 +141,7 @@ describe('ComponentTree', () => {
     fixture.detectChanges();
 
     expect(await harness.getErrorMessage()).toContain('The A2UI JSON is invalid:');
+    expect(await harness.getTrees()).toEqual([]);
     expect(await harness.getRowIds()).toEqual([]);
   });
 
@@ -149,6 +150,7 @@ describe('ComponentTree', () => {
     fixture.detectChanges();
 
     expect(await harness.getMessages()).toEqual(['No surfaces.']);
+    expect(await harness.getTrees()).toEqual([]);
     expect(await harness.getRowIds()).toEqual([]);
   });
 
@@ -185,7 +187,13 @@ describe('ComponentTree', () => {
 
     expect(await harness.getMessages()).toEqual(['No root component.']);
     expect(await harness.hasUnreachableHeader()).toBe(true);
-    expect(await harness.getRowIds()).toEqual(['#orphan']);
+    expect(await harness.getTrees()).toEqual([
+      {
+        label: 'Surface s, not reachable from root',
+        rowIds: ['#orphan'],
+        tabStops: ['#orphan'],
+      },
+    ]);
   });
 
   it('collapses and re-expands child rows when toggling a branch node', async () => {
