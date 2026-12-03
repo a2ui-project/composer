@@ -278,4 +278,14 @@ describe('ComponentTree', () => {
     expect(await harness.hasTruncatedBadge()).toBe(true);
     expect(await harness.getRowIds()).toEqual(['#root']);
   });
+
+  it('renders a parse error message and no tree rows when the active draft is invalid JSON', () => {
+    activeDraft.set('{invalid');
+
+    fixture.detectChanges();
+
+    const errorMessage = fixture.nativeElement.querySelector('.tree-message.error');
+    expect(errorMessage?.textContent).toContain('The A2UI JSON is invalid:');
+    expect(getRowIds()).toEqual([]);
+  });
 });
