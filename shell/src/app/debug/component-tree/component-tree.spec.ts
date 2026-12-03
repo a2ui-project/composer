@@ -17,8 +17,9 @@
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {StateSync} from '../../chat/state-sync/state-sync';
+import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
 import {Catalog} from '../../storage/models/catalog-storage.model';
 import {formatJson} from '../../utils/json';
@@ -68,24 +69,48 @@ const SECONDARY_MODAL_MESSAGES = [
 describe('ComponentTree', () => {
   let fixture: ComponentFixture<ComponentTree>;
   let harness: ComponentTreeHarness;
+  let component: ComponentTree;
   let activeDraft: WritableSignal<string>;
   let activeCatalog: WritableSignal<Catalog | null>;
   let mergedActiveCatalog: WritableSignal<Catalog | null>;
+  let updateDraftSpy: ReturnType<typeof vi.fn>;
+
+  const getRows = () =>
+    Array.from(fixture.nativeElement.querySelectorAll('.tree-row')) as HTMLElement[];
+
+  const pressKey = (element: HTMLElement, key: string) => {
+    element.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}));
+    fixture.detectChanges();
+  };
 
   beforeEach(async () => {
     activeDraft = signal(formatJson(SECONDARY_MODAL_MESSAGES));
     activeCatalog = signal<Catalog | null>(null);
     mergedActiveCatalog = signal<Catalog | null>(null);
+    updateDraftSpy = vi.fn((next: string) => activeDraft.set(next));
 
     await TestBed.configureTestingModule({
       imports: [ComponentTree],
       providers: [
-        {provide: StateSync, useValue: {activeDraft}},
-        {provide: CatalogManagement, useValue: {activeCatalog, mergedActiveCatalog}},
+        {
+          provide: StateSync,
+          useValue: {
+            activeDraft,
+            updateDraft: updateDraftSpy,
+          },
+        },
+        {
+          provide: CatalogManagement,
+          useValue: {
+            activeCatalog,
+            mergedActiveCatalog,
+          },
+        },
       ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(ComponentTree);
+    component = fixture.componentInstance;
     fixture.detectChanges();
     harness = await TestbedHarnessEnvironment.harnessForFixture(fixture, ComponentTreeHarness);
   });
