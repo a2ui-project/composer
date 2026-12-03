@@ -72,12 +72,14 @@ describe('ComponentTree', () => {
   let harness: ComponentTreeHarness;
   let component: ComponentTree;
   let activeDraft: WritableSignal<string>;
+  let sessionResetNonce: WritableSignal<number>;
   let activeCatalog: WritableSignal<Catalog | null>;
   let mergedActiveCatalog: WritableSignal<Catalog | null>;
   let updateDraftSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     activeDraft = signal(formatJson(SECONDARY_MODAL_MESSAGES));
+    sessionResetNonce = signal(0);
     activeCatalog = signal<Catalog | null>(null);
     mergedActiveCatalog = signal<Catalog | null>(null);
     updateDraftSpy = vi.fn((next: string) => activeDraft.set(next));
@@ -89,6 +91,7 @@ describe('ComponentTree', () => {
           provide: StateSync,
           useValue: {
             activeDraft,
+            sessionResetNonce,
             updateDraft: updateDraftSpy,
           },
         },
