@@ -54,6 +54,12 @@ export interface A2uiWireVersionValidator {
   ): boolean;
 }
 
+const MAX_NODE_VISITS = 10_000;
+
+interface VisitBudget {
+  remaining: number;
+}
+
 /**
  * Checks whether an object or any of its nested structures contains prototype
  * pollution properties ('__proto__', 'constructor', 'prototype') or non-standard prototypes.
@@ -63,40 +69,49 @@ export interface A2uiWireVersionValidator {
  * @returns `true` if prototype pollution is detected, `false` otherwise.
  */
 export function hasPrototypePollution(val: unknown, maxDepth = 64): boolean {
+  return hasPrototypePollutionInternal(val, maxDepth, new WeakSet<object>(), {
+    remaining: MAX_NODE_VISITS,
+  });
+}
+
+function hasPrototypePollutionInternal(
+  val: unknown,
+  maxDepth: number,
+  visited: WeakSet<object>,
+  budget: VisitBudget,
+): boolean {
   if (!val || typeof val !== 'object') {
     return false;
   }
-  if (maxDepth <= 0) {
+  if (maxDepth <= 0 || budget.remaining <= 0 || visited.has(val)) {
     return true;
   }
-  if (Array.isArray(val)) {
-    for (const item of val) {
-      if (hasPrototypePollution(item, maxDepth - 1)) {
+  budget.remaining--;
+  const expectedProto = Array.isArray(val) ? Array.prototype : Object.prototype;
+  const proto = Object.getPrototypeOf(val);
+  if (proto !== expectedProto && proto !== null) {
+    return true;
+  }
+  visited.add(val);
+  try {
+    const record = val as Record<string, unknown>;
+    for (const prop of Object.getOwnPropertyNames(val)) {
+      if (prop === '__proto__' || prop === 'constructor' || prop === 'prototype') {
+        return true;
+      }
+      const child = record[prop];
+      if (
+        child &&
+        typeof child === 'object' &&
+        hasPrototypePollutionInternal(child, maxDepth - 1, visited, budget)
+      ) {
         return true;
       }
     }
     return false;
+  } finally {
+    visited.delete(val);
   }
-  const obj = val as Record<string, unknown>;
-  const proto = Object.getPrototypeOf(obj);
-  if (proto !== Object.prototype && proto !== null) {
-    return true;
-  }
-  const ownProps = Object.getOwnPropertyNames(obj);
-  for (const prop of ownProps) {
-    if (prop === '__proto__' || prop === 'constructor' || prop === 'prototype') {
-      return true;
-    }
-  }
-  for (const key of Object.keys(obj)) {
-    const child = obj[key];
-    if (child && typeof child === 'object') {
-      if (hasPrototypePollution(child, maxDepth - 1)) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 /**
@@ -108,23 +123,42 @@ export function hasPrototypePollution(val: unknown, maxDepth = 64): boolean {
  * @returns A sanitized copy of the input value.
  */
 export function stripPrototypePollutionKeys<T>(value: T, maxDepth = 64): T {
+  return stripPrototypePollutionKeysInternal(value, maxDepth, new WeakSet<object>(), {
+    remaining: MAX_NODE_VISITS,
+  });
+}
+
+function stripPrototypePollutionKeysInternal<T>(
+  value: T,
+  maxDepth: number,
+  visited: WeakSet<object>,
+  budget: VisitBudget,
+): T {
   if (!value || typeof value !== 'object') {
     return value;
   }
-  if (maxDepth <= 0) {
+  if (maxDepth <= 0 || budget.remaining <= 0 || visited.has(value)) {
     return (Array.isArray(value) ? [] : {}) as unknown as T;
   }
-  if (Array.isArray(value)) {
-    return value.map(item => stripPrototypePollutionKeys(item, maxDepth - 1)) as unknown as T;
-  }
-  const result: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-      continue;
+  budget.remaining--;
+  visited.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map(item =>
+        stripPrototypePollutionKeysInternal(item, maxDepth - 1, visited, budget),
+      ) as unknown as T;
     }
-    result[key] = stripPrototypePollutionKeys(val, maxDepth - 1);
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        continue;
+      }
+      result[key] = stripPrototypePollutionKeysInternal(val, maxDepth - 1, visited, budget);
+    }
+    return result as T;
+  } finally {
+    visited.delete(value);
   }
-  return result as T;
 }
 
 /**

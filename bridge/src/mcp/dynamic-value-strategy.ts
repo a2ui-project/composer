@@ -19,6 +19,12 @@ import {isV1ProtocolVersion} from '../protocol/bridge-protocol-strategy.js';
 /** Maximum recursion depth when resolving nested dynamic values to prevent infinite loops. */
 export const MAX_RESOLUTION_DEPTH = 100;
 
+const MAX_NODE_VISITS = 10_000;
+
+interface VisitBudget {
+  remaining: number;
+}
+
 /** Minimal context interface for evaluating dynamic values. */
 export interface DynamicValueContext {
   resolveDynamicValue<T = unknown>(value: unknown): T;
@@ -42,28 +48,49 @@ export function isPrototypePollutionKey(key: string): boolean {
  * @returns `true` if prototype pollution or excessive depth is detected, `false` otherwise.
  */
 export function hasPrototypePollution(val: unknown, maxDepth = 64): boolean {
+  return hasPrototypePollutionInternal(val, maxDepth, new WeakSet<object>(), {
+    remaining: MAX_NODE_VISITS,
+  });
+}
+
+function hasPrototypePollutionInternal(
+  val: unknown,
+  maxDepth: number,
+  visited: WeakSet<object>,
+  budget: VisitBudget,
+): boolean {
   if (!val || typeof val !== 'object') {
     return false;
   }
-  if (maxDepth <= 0) {
+  if (maxDepth <= 0 || budget.remaining <= 0 || visited.has(val)) {
     return true;
   }
+  budget.remaining--;
   const expectedProto = Array.isArray(val) ? Array.prototype : Object.prototype;
   const proto = Object.getPrototypeOf(val);
   if (proto !== expectedProto && proto !== null) {
     return true;
   }
-  const record = val as Record<string, unknown>;
-  for (const prop of Object.getOwnPropertyNames(val)) {
-    if (isPrototypePollutionKey(prop)) {
-      return true;
+  visited.add(val);
+  try {
+    const record = val as Record<string, unknown>;
+    for (const prop of Object.getOwnPropertyNames(val)) {
+      if (isPrototypePollutionKey(prop)) {
+        return true;
+      }
+      const child = record[prop];
+      if (
+        child &&
+        typeof child === 'object' &&
+        hasPrototypePollutionInternal(child, maxDepth - 1, visited, budget)
+      ) {
+        return true;
+      }
     }
-    const child = record[prop];
-    if (child && typeof child === 'object' && hasPrototypePollution(child, maxDepth - 1)) {
-      return true;
-    }
+    return false;
+  } finally {
+    visited.delete(val);
   }
-  return false;
 }
 
 /** Checks whether a value is a non-null, non-array object. */

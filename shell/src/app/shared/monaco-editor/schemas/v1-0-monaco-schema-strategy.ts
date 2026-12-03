@@ -25,6 +25,12 @@ import {V1_0_COMMON_TYPES_SCHEMA} from '../../../gallery/schema/v1-0/common-type
 import {MonacoSchemaStrategy, MonacoSchemaStrategyOptions} from './monaco-schema-strategy';
 
 const V1_0_COMMON_TYPES_URI = 'https://a2ui.org/specification/v1_0/common_types.json';
+const MAX_SCHEMA_NORMALIZATION_DEPTH = 64;
+const MAX_SCHEMA_NODE_VISITS = 10_000;
+
+interface VisitBudget {
+  remaining: number;
+}
 
 /**
  * Monaco JSON diagnostics schema strategy for A2UI v1.0 protocol payloads.
@@ -45,53 +51,83 @@ export class V10MonacoSchemaStrategy implements MonacoSchemaStrategy {
    * @param catalogDefs Optional definitions map from the host catalog schema.
    * @returns Normalized schema node copy.
    */
-  normalizeRefs(schemaNode: unknown, catalogDefs?: Record<string, unknown>): unknown {
+  normalizeRefs(
+    schemaNode: unknown,
+    catalogDefs?: Record<string, unknown>,
+    maxDepth = MAX_SCHEMA_NORMALIZATION_DEPTH,
+  ): unknown {
+    return this.normalizeRefsInternal(schemaNode, catalogDefs, maxDepth, new WeakSet<object>(), {
+      remaining: MAX_SCHEMA_NODE_VISITS,
+    });
+  }
+
+  private normalizeRefsInternal(
+    schemaNode: unknown,
+    catalogDefs: Record<string, unknown> | undefined,
+    maxDepth: number,
+    visited: WeakSet<object>,
+    budget: VisitBudget,
+  ): unknown {
     if (schemaNode === null || typeof schemaNode !== 'object') {
       return schemaNode;
     }
-
-    if (Array.isArray(schemaNode)) {
-      return schemaNode.map(item => this.normalizeRefs(item, catalogDefs));
+    if (maxDepth <= 0 || budget.remaining <= 0 || visited.has(schemaNode)) {
+      return Array.isArray(schemaNode) ? [] : {};
     }
-
-    const input = schemaNode as Record<string, unknown>;
-    const obj: Record<string, unknown> = {};
-
-    for (const key of Object.getOwnPropertyNames(input)) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-        continue;
+    budget.remaining--;
+    visited.add(schemaNode);
+    try {
+      if (Array.isArray(schemaNode)) {
+        return schemaNode.map(item =>
+          this.normalizeRefsInternal(item, catalogDefs, maxDepth - 1, visited, budget),
+        );
       }
 
-      const value = input[key];
-      if (key === '$ref' && typeof value === 'string') {
-        let ref = value;
-        if (ref.startsWith('../../common_types.json#')) {
-          ref = `${V1_0_COMMON_TYPES_URI}#${ref.slice('../../common_types.json#'.length)}`;
-        } else if (ref.startsWith('common_types.json#')) {
-          ref = `${V1_0_COMMON_TYPES_URI}#${ref.slice('common_types.json#'.length)}`;
-        } else if (ref.startsWith('./common_types.json#')) {
-          ref = `${V1_0_COMMON_TYPES_URI}#${ref.slice('./common_types.json#'.length)}`;
-        } else if (
-          ref === 'common_types.json' ||
-          ref === '../../common_types.json' ||
-          ref === './common_types.json'
-        ) {
-          ref = V1_0_COMMON_TYPES_URI;
-        } else if (ref.startsWith('#/$defs/')) {
-          const defName = ref.slice('#/$defs/'.length);
-          const commonDefs = V1_0_COMMON_TYPES_SCHEMA['$defs'] as
-            Record<string, unknown> | undefined;
-          if ((!catalogDefs || !(defName in catalogDefs)) && commonDefs && defName in commonDefs) {
-            ref = `${V1_0_COMMON_TYPES_URI}#/$defs/${defName}`;
-          }
+      const input = schemaNode as Record<string, unknown>;
+      const obj: Record<string, unknown> = {};
+
+      for (const key of Object.getOwnPropertyNames(input)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          continue;
         }
-        obj['$ref'] = ref;
-      } else {
-        obj[key] = this.normalizeRefs(value, catalogDefs);
-      }
-    }
 
-    return obj;
+        const value = input[key];
+        if (key === '$ref' && typeof value === 'string') {
+          let ref = value;
+          if (ref.startsWith('../../common_types.json#')) {
+            ref = `${V1_0_COMMON_TYPES_URI}#${ref.slice('../../common_types.json#'.length)}`;
+          } else if (ref.startsWith('common_types.json#')) {
+            ref = `${V1_0_COMMON_TYPES_URI}#${ref.slice('common_types.json#'.length)}`;
+          } else if (ref.startsWith('./common_types.json#')) {
+            ref = `${V1_0_COMMON_TYPES_URI}#${ref.slice('./common_types.json#'.length)}`;
+          } else if (
+            ref === 'common_types.json' ||
+            ref === '../../common_types.json' ||
+            ref === './common_types.json'
+          ) {
+            ref = V1_0_COMMON_TYPES_URI;
+          } else if (ref.startsWith('#/$defs/')) {
+            const defName = ref.slice('#/$defs/'.length);
+            const commonDefs = V1_0_COMMON_TYPES_SCHEMA['$defs'] as
+              Record<string, unknown> | undefined;
+            if (
+              (!catalogDefs || !(defName in catalogDefs)) &&
+              commonDefs &&
+              defName in commonDefs
+            ) {
+              ref = `${V1_0_COMMON_TYPES_URI}#/$defs/${defName}`;
+            }
+          }
+          obj['$ref'] = ref;
+        } else {
+          obj[key] = this.normalizeRefsInternal(value, catalogDefs, maxDepth - 1, visited, budget);
+        }
+      }
+
+      return obj;
+    } finally {
+      visited.delete(schemaNode);
+    }
   }
 
   /**

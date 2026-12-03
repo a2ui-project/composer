@@ -177,52 +177,82 @@ export function detectMessageVersion(obj: Record<string, unknown>): A2uiProtocol
   return null;
 }
 
-function scanNestedMarkers(val: unknown): A2uiProtocolVersion | null {
+const MAX_NESTED_MARKER_DEPTH = 64;
+const MAX_NESTED_MARKER_VISITS = 10_000;
+
+interface VisitBudget {
+  remaining: number;
+}
+
+function scanNestedMarkers(
+  val: unknown,
+  maxDepth = MAX_NESTED_MARKER_DEPTH,
+  visited = new WeakSet<object>(),
+  budget: VisitBudget = {remaining: MAX_NESTED_MARKER_VISITS},
+): A2uiProtocolVersion | null {
   if (!val || typeof val !== 'object') {
     return null;
   }
-  if (Array.isArray(val)) {
-    for (const child of val) {
-      const res = scanNestedMarkers(child);
-      if (res) return res;
-    }
+  if (maxDepth <= 0 || budget.remaining <= 0 || visited.has(val)) {
     return null;
   }
-
-  const obj = val as Record<string, unknown>;
-  if ('@path' in obj || '@call' in obj) {
-    return 'v1.0';
-  }
-
-  // In A2UI v0.9, a binding object is strictly { path: string } as the sole key
-  if (typeof obj['path'] === 'string' && Object.keys(obj).length === 1) {
-    return 'v0.9';
-  }
-  if (typeof obj['call'] === 'string' && 'returnType' in obj) {
-    return 'v0.9';
-  }
-
-  for (const [k, v] of Object.entries(obj)) {
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
-      continue;
-    }
-    // Skip recursing into user data models where arbitrary keys might resemble directives
-    if (k === 'dataModel') {
-      continue;
-    }
-    if (k === 'updateDataModel' && v && typeof v === 'object' && !Array.isArray(v)) {
-      const udm = v as Record<string, unknown>;
-      for (const [subK, subV] of Object.entries(udm)) {
-        if (subK !== 'value') {
-          const res = scanNestedMarkers(subV);
-          if (res) return res;
-        }
+  budget.remaining--;
+  visited.add(val);
+  try {
+    if (Array.isArray(val)) {
+      for (const child of val) {
+        const res = scanNestedMarkers(child, maxDepth - 1, visited, budget);
+        if (res) return res;
       }
-      continue;
+      return null;
     }
-    const res = scanNestedMarkers(v);
-    if (res) return res;
-  }
 
-  return null;
+    const obj = val as Record<string, unknown>;
+    if ('@path' in obj || '@call' in obj) {
+      return 'v1.0';
+    }
+
+    // In A2UI v0.9, a binding object is strictly { path: string } as the sole key
+    if (typeof obj['path'] === 'string' && Object.keys(obj).length === 1) {
+      return 'v0.9';
+    }
+    if (typeof obj['call'] === 'string' && 'returnType' in obj) {
+      return 'v0.9';
+    }
+
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+        continue;
+      }
+      // Skip recursing into user data models where arbitrary keys might resemble directives
+      if (k === 'dataModel') {
+        continue;
+      }
+      if (k === 'updateDataModel' && v && typeof v === 'object' && !Array.isArray(v)) {
+        if (visited.has(v) || budget.remaining <= 0 || maxDepth - 1 <= 0) {
+          continue;
+        }
+        budget.remaining--;
+        visited.add(v);
+        try {
+          const udm = v as Record<string, unknown>;
+          for (const [subK, subV] of Object.entries(udm)) {
+            if (subK !== 'value') {
+              const res = scanNestedMarkers(subV, maxDepth - 2, visited, budget);
+              if (res) return res;
+            }
+          }
+        } finally {
+          visited.delete(v);
+        }
+        continue;
+      }
+      const res = scanNestedMarkers(v, maxDepth - 1, visited, budget);
+      if (res) return res;
+    }
+
+    return null;
+  } finally {
+    visited.delete(val);
+  }
 }

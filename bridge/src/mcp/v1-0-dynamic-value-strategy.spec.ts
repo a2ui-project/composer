@@ -402,5 +402,29 @@ describe('V10DynamicValueStrategy', () => {
       }
       expect(hasPrototypePollution(safeDeepObj)).toBe(false);
     });
+
+    it('fails closed on cyclic objects and cyclic arrays', () => {
+      const cyclicObj: Record<string, unknown> = {ok: 1};
+      cyclicObj['self'] = cyclicObj;
+      expect(hasPrototypePollution(cyclicObj)).toBe(true);
+
+      const cyclicArr: unknown[] = [1];
+      cyclicArr.push(cyclicArr);
+      expect(hasPrototypePollution(cyclicArr)).toBe(true);
+    });
+
+    it('allows small legitimate shared-reference objects within node budget', () => {
+      const shared = {label: 'ok', nested: [1, 2]};
+      const payload = {first: shared, second: shared, list: [shared, shared]};
+      expect(hasPrototypePollution(payload)).toBe(false);
+    });
+
+    it('fails closed immediately on compact depth-40 binary DAG when node budget is exhausted', () => {
+      let x: unknown = {ok: 1};
+      for (let i = 0; i < 40; i++) {
+        x = [x, x];
+      }
+      expect(hasPrototypePollution(x)).toBe(true);
+    });
   });
 });
