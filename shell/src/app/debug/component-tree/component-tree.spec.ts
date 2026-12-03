@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
+import {TestKey} from '@angular/cdk/testing';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {StateSync} from '../../chat/state-sync/state-sync';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
@@ -75,14 +76,6 @@ describe('ComponentTree', () => {
   let mergedActiveCatalog: WritableSignal<Catalog | null>;
   let updateDraftSpy: ReturnType<typeof vi.fn>;
 
-  const getRows = () =>
-    Array.from(fixture.nativeElement.querySelectorAll('.tree-row')) as HTMLElement[];
-
-  const pressKey = (element: HTMLElement, key: string) => {
-    element.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}));
-    fixture.detectChanges();
-  };
-
   beforeEach(async () => {
     activeDraft = signal(formatJson(SECONDARY_MODAL_MESSAGES));
     activeCatalog = signal<Catalog | null>(null);
@@ -113,6 +106,10 @@ describe('ComponentTree', () => {
     component = fixture.componentInstance;
     fixture.detectChanges();
     harness = await TestbedHarnessEnvironment.harnessForFixture(fixture, ComponentTreeHarness);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('prefers mergedActiveCatalog over activeCatalog so secondary catalog reference slots are expanded', async () => {
