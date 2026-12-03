@@ -132,7 +132,7 @@ function isAllowedV10McpMessage(msg: unknown): msg is A2uiMessage {
     return false;
   }
   for (const key of Object.keys(msg)) {
-    if (key !== 'version' && key !== opKey) {
+    if (key !== 'version' && key !== opKey && msg[key] !== undefined) {
       return false;
     }
   }

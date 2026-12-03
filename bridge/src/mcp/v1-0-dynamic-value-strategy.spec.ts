@@ -303,17 +303,22 @@ describe('V10DynamicValueStrategy', () => {
   });
 
   describe('hasPrototypePollution', () => {
-    it('returns false for primitives, null, undefined, plain objects, and Object.create(null)', () => {
+    it('returns false for primitives, null, undefined, plain objects, plain arrays, and null-prototype containers', () => {
       expect(hasPrototypePollution(null)).toBe(false);
       expect(hasPrototypePollution(undefined)).toBe(false);
       expect(hasPrototypePollution('hello')).toBe(false);
       expect(hasPrototypePollution(42)).toBe(false);
       expect(hasPrototypePollution(true)).toBe(false);
       expect(hasPrototypePollution({a: 1, nested: {b: [1, 'two', {c: true}]}})).toBe(false);
+      expect(hasPrototypePollution([1, 'two', {c: true}])).toBe(false);
 
       const nullProto = Object.create(null) as Record<string, unknown>;
       nullProto['safe'] = 'value';
       expect(hasPrototypePollution(nullProto)).toBe(false);
+
+      const nullProtoArr = Object.setPrototypeOf([1, {safe: true}], null) as unknown[];
+      expect(Array.isArray(nullProtoArr)).toBe(true);
+      expect(hasPrototypePollution(nullProtoArr)).toBe(false);
     });
 
     it('detects top-level own __proto__, constructor, and prototype keys', () => {
@@ -323,13 +328,27 @@ describe('V10DynamicValueStrategy', () => {
       expect(hasPrototypePollution({['prototype']: {}})).toBe(true);
     });
 
-    it('detects non-enumerable own prototype pollution properties', () => {
+    it('detects non-enumerable own prototype pollution properties and nested pollution inside non-enumerable properties', () => {
       const hidden = {};
       Object.defineProperty(hidden, 'constructor', {
         value: 'tampered',
         enumerable: false,
       });
       expect(hasPrototypePollution(hidden)).toBe(true);
+
+      const hiddenNestedObj = {};
+      Object.defineProperty(hiddenNestedObj, 'hidden', {
+        value: JSON.parse('{"__proto__":{"a":1}}'),
+        enumerable: false,
+      });
+      expect(hasPrototypePollution(hiddenNestedObj)).toBe(true);
+
+      const hiddenNestedArr: unknown[] = [1];
+      Object.defineProperty(hiddenNestedArr, 'hidden', {
+        value: JSON.parse('{"__proto__":{"a":1}}'),
+        enumerable: false,
+      });
+      expect(hasPrototypePollution(hiddenNestedArr)).toBe(true);
     });
 
     it('detects nested prototype pollution inside objects and arrays', () => {
@@ -341,6 +360,27 @@ describe('V10DynamicValueStrategy', () => {
 
       const arrayWithPollutedConstructor = [{nested: [{['prototype']: 'bad'}]}];
       expect(hasPrototypePollution(arrayWithPollutedConstructor)).toBe(true);
+    });
+
+    it('detects array subclasses, custom array prototypes, and own prototype-pollution keys on arrays', () => {
+      class MyArray extends Array {}
+      expect(hasPrototypePollution(new MyArray(1, 2, 3))).toBe(true);
+
+      expect(hasPrototypePollution(Object.create(Array.prototype))).toBe(true);
+
+      const arrWithOwnProto: unknown[] = [];
+      Object.defineProperty(arrWithOwnProto, '__proto__', {
+        value: {polluted: true},
+        configurable: true,
+      });
+      expect(hasPrototypePollution(arrWithOwnProto)).toBe(true);
+
+      const arrWithOwnConstructor: unknown[] = [];
+      Object.defineProperty(arrWithOwnConstructor, 'constructor', {
+        value: 'tampered',
+        configurable: true,
+      });
+      expect(hasPrototypePollution(arrWithOwnConstructor)).toBe(true);
     });
 
     it('detects non-plain object prototypes', () => {

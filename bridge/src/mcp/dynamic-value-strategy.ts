@@ -48,26 +48,17 @@ export function hasPrototypePollution(val: unknown, maxDepth = 64): boolean {
   if (maxDepth <= 0) {
     return true;
   }
-  if (Array.isArray(val)) {
-    for (const item of val) {
-      if (hasPrototypePollution(item, maxDepth - 1)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  const obj = val as Record<string, unknown>;
-  const proto = Object.getPrototypeOf(obj);
-  if (proto !== Object.prototype && proto !== null) {
+  const expectedProto = Array.isArray(val) ? Array.prototype : Object.prototype;
+  const proto = Object.getPrototypeOf(val);
+  if (proto !== expectedProto && proto !== null) {
     return true;
   }
-  for (const prop of Object.getOwnPropertyNames(obj)) {
+  const record = val as Record<string, unknown>;
+  for (const prop of Object.getOwnPropertyNames(val)) {
     if (isPrototypePollutionKey(prop)) {
       return true;
     }
-  }
-  for (const key of Object.keys(obj)) {
-    const child = obj[key];
+    const child = record[prop];
     if (child && typeof child === 'object' && hasPrototypePollution(child, maxDepth - 1)) {
       return true;
     }

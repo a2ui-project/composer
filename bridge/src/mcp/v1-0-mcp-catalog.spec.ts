@@ -754,5 +754,53 @@ describe('v1.0 MCP Functions Catalog', () => {
       expect(mockProcessor.processMessages).toHaveBeenCalledWith([validCreate, validUpdate]);
       expect(warnSpy).toHaveBeenCalledTimes(2);
     });
+
+    it('accepts valid messages with explicit undefined sibling update keys while dropping non-undefined disallowed keys', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const msgWithUndefinedSibling = {
+        version: '1.0',
+        createSurface: {surfaceId: 's1', catalogId: basicCatalog.id},
+        updateComponents: undefined,
+      };
+      const msgWithDisallowedKey = {
+        version: '1.0',
+        updateDataModel: {surfaceId: 's1', value: {}},
+        extraKey: 'disallowed',
+      };
+      vi.spyOn(JSON, 'parse').mockReturnValueOnce([msgWithUndefinedSibling, msgWithDisallowedKey]);
+
+      const mockClient = {
+        callTool: vi.fn().mockResolvedValue({
+          content: [
+            {
+              type: 'resource',
+              resource: {
+                uri: 'ui://undefined-sibling-batch',
+                mimeType: A2UI_MIME_TYPE,
+                text: '[]',
+              },
+            },
+          ],
+        }),
+      };
+
+      const mockProcessor = {
+        processMessages: vi.fn(),
+      };
+
+      const catalog = createMcpFunctionsCatalog({
+        getMcpClientForTool: async () => mockClient,
+        processor: mockProcessor,
+      });
+
+      const callFn = catalog.functions.get('callMcpTool')!;
+      await callFn.execute({name: 'undefinedSiblingTool', arguments: {}}, {
+        resolveDynamicValue: (v: unknown) => v,
+      } as never);
+
+      expect(mockProcessor.processMessages).toHaveBeenCalledTimes(1);
+      expect(mockProcessor.processMessages).toHaveBeenCalledWith([msgWithUndefinedSibling]);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });
