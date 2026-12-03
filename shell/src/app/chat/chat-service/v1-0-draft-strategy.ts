@@ -18,8 +18,8 @@ import {Injectable} from '@angular/core';
 import {DraftProtocolStrategy} from './draft-protocol-strategy';
 import {
   isPollutingKey,
-  sanitizeGenericObject,
-  sanitizeComponentObject,
+  sanitizeGenericValue,
+  sanitizeComponentValue,
   sanitizeLayout,
 } from './v0-9-draft-strategy';
 import {CAR_BOOKING_V1_0, BASIC_CATALOG_ID_V1_0} from './initial-draft';
@@ -29,7 +29,6 @@ const REGISTER_MOCK_RULES = 'registerMockRules';
 const MOCK_RULES_CONFIG = 'mockRulesConfig';
 const CREATE_SURFACE = 'createSurface';
 const UPDATE_COMPONENTS = 'updateComponents';
-const UPDATE_DATA_MODEL = 'updateDataModel';
 const COMPONENTS = 'components';
 const DATA_MODEL = 'dataModel';
 const ID = 'id';
@@ -177,59 +176,31 @@ export class V10DraftStrategy implements DraftProtocolStrategy {
       if (isPollutingKey(key)) {
         continue;
       }
-      cleanedBlock[key] = val;
+      cleanedBlock[key] = sanitizeGenericValue(val);
     }
 
     if (
       cleanedBlock[CREATE_SURFACE] &&
       typeof cleanedBlock[CREATE_SURFACE] === 'object' &&
-      cleanedBlock[CREATE_SURFACE] !== null
+      !Array.isArray(cleanedBlock[CREATE_SURFACE])
     ) {
       const createSurface = {...(cleanedBlock[CREATE_SURFACE] as Record<string, unknown>)};
-      const components = Array.isArray(createSurface[COMPONENTS])
-        ? this.sanitizeComponentsList(createSurface[COMPONENTS])
-        : undefined;
-      const dataModel =
-        createSurface[DATA_MODEL] &&
-        typeof createSurface[DATA_MODEL] === 'object' &&
-        createSurface[DATA_MODEL] !== null
-          ? sanitizeGenericObject(createSurface[DATA_MODEL] as Record<string, unknown>)
-          : undefined;
-
-      const sanitizedSurface = sanitizeGenericObject(createSurface, [COMPONENTS, DATA_MODEL]);
-      if (components !== undefined) {
-        sanitizedSurface[COMPONENTS] = components;
+      if (Array.isArray(createSurface[COMPONENTS])) {
+        createSurface[COMPONENTS] = this.sanitizeComponentsList(createSurface[COMPONENTS]);
       }
-      if (dataModel !== undefined) {
-        sanitizedSurface[DATA_MODEL] = dataModel;
-      }
-      cleanedBlock[CREATE_SURFACE] = sanitizedSurface;
+      cleanedBlock[CREATE_SURFACE] = createSurface;
     }
 
     if (
       cleanedBlock[UPDATE_COMPONENTS] &&
       typeof cleanedBlock[UPDATE_COMPONENTS] === 'object' &&
-      cleanedBlock[UPDATE_COMPONENTS] !== null
+      !Array.isArray(cleanedBlock[UPDATE_COMPONENTS])
     ) {
       const updateComponents = {...(cleanedBlock[UPDATE_COMPONENTS] as Record<string, unknown>)};
-      const components = Array.isArray(updateComponents[COMPONENTS])
-        ? this.sanitizeComponentsList(updateComponents[COMPONENTS])
-        : undefined;
-      const sanitizedUpdate = sanitizeGenericObject(updateComponents, [COMPONENTS]);
-      if (components !== undefined) {
-        sanitizedUpdate[COMPONENTS] = components;
+      if (Array.isArray(updateComponents[COMPONENTS])) {
+        updateComponents[COMPONENTS] = this.sanitizeComponentsList(updateComponents[COMPONENTS]);
       }
-      cleanedBlock[UPDATE_COMPONENTS] = sanitizedUpdate;
-    }
-
-    if (
-      cleanedBlock[UPDATE_DATA_MODEL] &&
-      typeof cleanedBlock[UPDATE_DATA_MODEL] === 'object' &&
-      cleanedBlock[UPDATE_DATA_MODEL] !== null
-    ) {
-      cleanedBlock[UPDATE_DATA_MODEL] = sanitizeGenericObject(
-        cleanedBlock[UPDATE_DATA_MODEL] as Record<string, unknown>,
-      );
+      cleanedBlock[UPDATE_COMPONENTS] = updateComponents;
     }
 
     if (Object.keys(cleanedBlock).length === 0) {
@@ -248,11 +219,6 @@ export class V10DraftStrategy implements DraftProtocolStrategy {
       return true;
     });
 
-    return filtered.map((component: unknown) => {
-      if (component !== null && typeof component === 'object' && !Array.isArray(component)) {
-        return sanitizeComponentObject(component as Record<string, unknown>);
-      }
-      return component;
-    });
+    return filtered.map((component: unknown) => sanitizeComponentValue(component));
   }
 }

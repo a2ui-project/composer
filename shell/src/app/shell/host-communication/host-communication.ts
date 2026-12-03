@@ -504,14 +504,15 @@ export class HostCommunication implements OnDestroy {
       }
 
       if (type === PreviewBridgeMessageType.SEND_TO_SERVER) {
-        if (CrossFrameValidator.validateIncomingMessage(envelope, undefined, this.logger)) {
-          this.sendToServerSubject.next({
-            payload: data.payload as SendToServerPayload,
-            sourceWindow: (event.source as Window) ?? null,
-            origin: event.origin,
-            timestamp: Date.now(),
-          });
+        if (!CrossFrameValidator.validateIncomingMessage(envelope, undefined, this.logger)) {
+          return;
         }
+        this.sendToServerSubject.next({
+          payload: data.payload as SendToServerPayload,
+          sourceWindow: (event.source as Window) ?? null,
+          origin: event.origin,
+          timestamp: Date.now(),
+        });
       }
 
       this.recordEnvelope(envelope);

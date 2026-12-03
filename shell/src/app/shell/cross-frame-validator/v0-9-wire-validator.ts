@@ -191,6 +191,16 @@ export class V09WireValidator implements A2uiWireVersionValidator {
       );
       return false;
     }
+
+    if (hasPrototypePollution(item)) {
+      recordError(
+        'Malformed payload for RENDER_A2UI: prototype pollution key detected.',
+        errors,
+        logger,
+      );
+      return false;
+    }
+
     const itemObj = item as Record<string, unknown>;
     const version = itemObj['version'];
 

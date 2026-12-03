@@ -19,6 +19,12 @@ import {isV1ProtocolVersion} from '../protocol/bridge-protocol-strategy.js';
 /** Maximum recursion depth when resolving nested dynamic values to prevent infinite loops. */
 export const MAX_RESOLUTION_DEPTH = 100;
 
+const MAX_NODE_VISITS = 10_000;
+
+interface VisitBudget {
+  remaining: number;
+}
+
 /** Minimal context interface for evaluating dynamic values. */
 export interface DynamicValueContext {
   resolveDynamicValue<T = unknown>(value: unknown): T;
@@ -32,6 +38,61 @@ export function isPrototypePollutionKey(key: string): boolean {
   return key === '__proto__' || key === 'constructor' || key === 'prototype';
 }
 
+/**
+ * Checks whether a value or any of its nested structures contains prototype
+ * pollution keys ('__proto__', 'constructor', 'prototype'), non-plain object prototypes,
+ * or nesting exceeding `maxDepth`.
+ *
+ * @param val The value to inspect.
+ * @param maxDepth Maximum recursion depth to guard against circular or deeply nested structures.
+ * @returns `true` if prototype pollution or excessive depth is detected, `false` otherwise.
+ */
+export function hasPrototypePollution(val: unknown, maxDepth = 64): boolean {
+  return hasPrototypePollutionInternal(val, maxDepth, new WeakSet<object>(), {
+    remaining: MAX_NODE_VISITS,
+  });
+}
+
+function hasPrototypePollutionInternal(
+  val: unknown,
+  maxDepth: number,
+  visited: WeakSet<object>,
+  budget: VisitBudget,
+): boolean {
+  if (!val || typeof val !== 'object') {
+    return false;
+  }
+  if (maxDepth <= 0 || budget.remaining <= 0 || visited.has(val)) {
+    return true;
+  }
+  budget.remaining--;
+  const expectedProto = Array.isArray(val) ? Array.prototype : Object.prototype;
+  const proto = Object.getPrototypeOf(val);
+  if (proto !== expectedProto && proto !== null) {
+    return true;
+  }
+  visited.add(val);
+  try {
+    const record = val as Record<string, unknown>;
+    for (const prop of Object.getOwnPropertyNames(val)) {
+      if (isPrototypePollutionKey(prop)) {
+        return true;
+      }
+      const child = record[prop];
+      if (
+        child &&
+        typeof child === 'object' &&
+        hasPrototypePollutionInternal(child, maxDepth - 1, visited, budget)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    visited.delete(val);
+  }
+}
+
 /** Checks whether a value is a non-null, non-array object. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -42,6 +103,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export type DynamicExpressionResult =
   {resolved: true; value: unknown; unchanged?: boolean} | {resolved: false};
+
+/**
+ * Expression evaluator that skips dynamic resolution, used on unchanged
+ * passthrough results to sanitize prototype-pollution keys and enforce
+ * `MAX_RESOLUTION_DEPTH` without re-evaluating expressions.
+ */
+const NO_OP_RESOLVE_EXPRESSION = (): DynamicExpressionResult => ({resolved: false});
 
 /**
  * Recursively resolves dynamic values within arrays, objects, and nested nodes
@@ -58,6 +126,12 @@ export function resolveDynamicTree<T = unknown>(
   depth = 0,
 ): T {
   if (depth >= MAX_RESOLUTION_DEPTH) {
+    if (Array.isArray(value)) {
+      return [] as unknown as T;
+    }
+    if (typeof value === 'object' && value !== null) {
+      return {} as unknown as T;
+    }
     return value as T;
   }
   if (!isRecord(value) && !Array.isArray(value)) {
@@ -74,7 +148,9 @@ export function resolveDynamicTree<T = unknown>(
   const exprResult = resolveExpression(value);
   if (exprResult.resolved) {
     if (exprResult.unchanged || exprResult.value === value) {
-      return exprResult.value as unknown as T;
+      // Skip expression re-evaluation while still stripping prototype-pollution keys
+      // and enforcing MAX_RESOLUTION_DEPTH across nested args/extra properties.
+      return resolveDynamicTree<T>(exprResult.value, NO_OP_RESOLVE_EXPRESSION, depth);
     }
     return resolveDynamicTree(exprResult.value, resolveExpression, depth + 1);
   }

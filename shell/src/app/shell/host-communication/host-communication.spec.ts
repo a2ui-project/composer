@@ -455,7 +455,10 @@ describe('HostCommunication', () => {
         new MessageEvent('message', {
           source: mockIframeWindow,
           origin: 'http://localhost:3000',
-          data: {type: PreviewBridgeMessageType.SEND_TO_SERVER, payload: {index}},
+          data: {
+            type: PreviewBridgeMessageType.SEND_TO_SERVER,
+            payload: {action: {name: 'item', context: {index}}},
+          },
         }),
       );
       window.dispatchEvent(
@@ -473,8 +476,8 @@ describe('HostCommunication', () => {
     const history = service.getEnvelopeHistory();
     expect(history.length).toBe(100);
     expect(history.every(env => env.type === PreviewBridgeMessageType.SEND_TO_SERVER)).toBe(true);
-    expect(history[0].payload).toEqual({index: keptCount - 100});
-    expect(history[99].payload).toEqual({index: keptCount - 1});
+    expect(history[0].payload).toEqual({action: {name: 'item', context: {index: keptCount - 100}}});
+    expect(history[99].payload).toEqual({action: {name: 'item', context: {index: keptCount - 1}}});
 
     const emittedResizes = emitted.filter(
       env => env.type === PreviewBridgeMessageType.SURFACE_RESIZE,
@@ -2624,11 +2627,13 @@ describe('HostCommunication', () => {
       ).toEqual({success: true});
     });
 
-    it('rejects malformed SEND_TO_SERVER and does not emit on sendToServer$', () => {
+    it('rejects malformed SEND_TO_SERVER and does not emit on sendToServer$, messageStream$, or recordEnvelope', () => {
       const emitted: unknown[] = [];
+      const emittedMessages: MessageEnvelope[] = [];
       service.sendToServer$.subscribe(e => emitted.push(e));
+      service.messageStream$.subscribe(e => emittedMessages.push(e));
 
-      const event = new MessageEvent('message', {
+      const malformedV1Event = new MessageEvent('message', {
         source: mockIframeWindow,
         origin: 'http://localhost:3000',
         data: {
@@ -2641,9 +2646,29 @@ describe('HostCommunication', () => {
           },
         },
       });
-      window.dispatchEvent(event);
+      window.dispatchEvent(malformedV1Event);
+
+      const v09CallAgentFunctionEvent = new MessageEvent('message', {
+        source: mockIframeWindow,
+        origin: 'http://localhost:3000',
+        data: {
+          type: PreviewBridgeMessageType.SEND_TO_SERVER,
+          payload: {
+            version: 'v0.9',
+            callAgentFunction: {
+              surfaceId: 'surf-1',
+              functionCallId: 'fc-1',
+              callFunction: {'@call': 'someFn'},
+            },
+          },
+        },
+      });
+      window.dispatchEvent(v09CallAgentFunctionEvent);
 
       expect(emitted.length).toBe(0);
+      expect(emittedMessages.length).toBe(0);
+      expect(service.latestEnvelope()).toBeNull();
+      expect(service.getEnvelopeHistory()).toEqual([]);
     });
 
     it('drops prototype-polluted SEND_TO_SERVER before recordEnvelope without emitting or buffering', () => {

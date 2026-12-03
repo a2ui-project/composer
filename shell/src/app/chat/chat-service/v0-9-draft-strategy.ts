@@ -22,12 +22,17 @@ import {tryParseJsonArray, formatJson} from '../../utils/json';
 const REGISTER_MOCK_RULES = 'registerMockRules';
 const MOCK_RULES_CONFIG = 'mockRulesConfig';
 const UPDATE_COMPONENTS = 'updateComponents';
-const UPDATE_DATA_MODEL = 'updateDataModel';
 const COMPONENTS = 'components';
 const RULES = 'rules';
 const ID = 'id';
 const CHILDREN = 'children';
 const MOCK_RULES_CONTAINER = 'mock_rules_container';
+const MAX_DRAFT_SANITIZE_DEPTH = 64;
+const MAX_DRAFT_NODE_VISITS = 10_000;
+
+interface VisitBudget {
+  remaining: number;
+}
 
 /**
  * Draft protocol strategy implementation for A2UI v0.9 specifications.
@@ -158,13 +163,13 @@ export class V09DraftStrategy implements DraftProtocolStrategy {
       if (isPollutingKey(key)) {
         continue;
       }
-      cleanedBlock[key] = val;
+      cleanedBlock[key] = sanitizeGenericValue(val);
     }
 
     if (
       cleanedBlock[UPDATE_COMPONENTS] &&
       typeof cleanedBlock[UPDATE_COMPONENTS] === 'object' &&
-      cleanedBlock[UPDATE_COMPONENTS] !== null
+      !Array.isArray(cleanedBlock[UPDATE_COMPONENTS])
     ) {
       const updateComponents = {...(cleanedBlock[UPDATE_COMPONENTS] as Record<string, unknown>)};
       if (Array.isArray(updateComponents[COMPONENTS])) {
@@ -176,24 +181,11 @@ export class V09DraftStrategy implements DraftProtocolStrategy {
           return true;
         });
 
-        updateComponents[COMPONENTS] = filtered.map((component: unknown) => {
-          if (component !== null && typeof component === 'object' && !Array.isArray(component)) {
-            return sanitizeComponentObject(component as Record<string, unknown>);
-          }
-          return component;
-        });
+        updateComponents[COMPONENTS] = filtered.map((component: unknown) =>
+          sanitizeComponentValue(component),
+        );
       }
       cleanedBlock[UPDATE_COMPONENTS] = updateComponents;
-    }
-
-    if (
-      cleanedBlock[UPDATE_DATA_MODEL] &&
-      typeof cleanedBlock[UPDATE_DATA_MODEL] === 'object' &&
-      cleanedBlock[UPDATE_DATA_MODEL] !== null
-    ) {
-      cleanedBlock[UPDATE_DATA_MODEL] = sanitizeGenericObject(
-        cleanedBlock[UPDATE_DATA_MODEL] as Record<string, unknown>,
-      );
     }
 
     if (Object.keys(cleanedBlock).length === 0) {
@@ -212,62 +204,134 @@ export function isPollutingKey(key: string): boolean {
 }
 
 /**
+ * Recursively sanitizes any generic JSON value (including nested arrays), stripping
+ * prototype pollution keys and bounding depth, cycles, and total node visits.
+ */
+export function sanitizeGenericValue(val: unknown, maxDepth = MAX_DRAFT_SANITIZE_DEPTH): unknown {
+  return sanitizeGenericValueInternal(val, maxDepth, new WeakSet<object>(), {
+    remaining: MAX_DRAFT_NODE_VISITS,
+  });
+}
+
+function sanitizeGenericValueInternal(
+  val: unknown,
+  maxDepth: number,
+  visited: WeakSet<object>,
+  budget: VisitBudget,
+  skipKeys: readonly string[] = [],
+): unknown {
+  if (val === null || typeof val !== 'object') {
+    return val;
+  }
+  if (maxDepth <= 0 || budget.remaining <= 0 || visited.has(val)) {
+    return Array.isArray(val) ? [] : {};
+  }
+  budget.remaining--;
+  visited.add(val);
+  try {
+    if (Array.isArray(val)) {
+      return val.map(item => sanitizeGenericValueInternal(item, maxDepth - 1, visited, budget));
+    }
+    const cleaned: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(val as Record<string, unknown>)) {
+      if (skipKeys.includes(key) || isPollutingKey(key)) {
+        continue;
+      }
+      cleaned[key] = sanitizeGenericValueInternal(child, maxDepth - 1, visited, budget);
+    }
+    return cleaned;
+  } finally {
+    visited.delete(val);
+  }
+}
+
+/**
  * Recursively cleans a generic object, stripping prototype pollution keys.
  */
 export function sanitizeGenericObject(
   obj: Record<string, unknown>,
   skipKeys: readonly string[] = [],
+  maxDepth = MAX_DRAFT_SANITIZE_DEPTH,
 ): Record<string, unknown> {
-  const cleaned: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(obj)) {
-    if (skipKeys.includes(key) || isPollutingKey(key)) {
-      continue;
-    }
-    if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
-      cleaned[key] = sanitizeGenericObject(val as Record<string, unknown>);
-    } else if (Array.isArray(val)) {
-      cleaned[key] = val.map(item => {
-        if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
-          return sanitizeGenericObject(item as Record<string, unknown>);
-        }
-        return item;
-      });
-    } else {
-      cleaned[key] = val;
-    }
+  return sanitizeGenericValueInternal(
+    obj,
+    maxDepth,
+    new WeakSet<object>(),
+    {remaining: MAX_DRAFT_NODE_VISITS},
+    skipKeys,
+  ) as Record<string, unknown>;
+}
+
+/**
+ * Recursively sanitizes a component value (object, nested array, or primitive),
+ * stripping prototype pollution keys, `rules`, and `mock*` properties while
+ * bounding depth, cycles, and total node visits.
+ */
+export function sanitizeComponentValue(val: unknown, maxDepth = MAX_DRAFT_SANITIZE_DEPTH): unknown {
+  return sanitizeComponentValueInternal(val, maxDepth, new WeakSet<object>(), {
+    remaining: MAX_DRAFT_NODE_VISITS,
+  });
+}
+
+function sanitizeComponentValueInternal(
+  val: unknown,
+  maxDepth: number,
+  visited: WeakSet<object>,
+  budget: VisitBudget,
+): unknown {
+  if (val === null || typeof val !== 'object') {
+    return val;
   }
-  return cleaned;
+  if (maxDepth <= 0 || budget.remaining <= 0 || visited.has(val)) {
+    return Array.isArray(val) ? [] : {};
+  }
+  budget.remaining--;
+  visited.add(val);
+  try {
+    if (Array.isArray(val)) {
+      return val.map(item => sanitizeComponentValueInternal(item, maxDepth - 1, visited, budget));
+    }
+    const cleaned: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(val as Record<string, unknown>)) {
+      if (isPollutingKey(key) || key === RULES || /^mock/i.test(key)) {
+        continue;
+      }
+
+      if (key === CHILDREN && Array.isArray(child)) {
+        if (maxDepth - 1 <= 0 || budget.remaining <= 0 || visited.has(child)) {
+          cleaned[key] = [];
+        } else {
+          budget.remaining--;
+          visited.add(child);
+          try {
+            cleaned[key] = child
+              .filter(childId => childId !== MOCK_RULES_CONTAINER)
+              .map(item => sanitizeComponentValueInternal(item, maxDepth - 2, visited, budget));
+          } finally {
+            visited.delete(child);
+          }
+        }
+      } else {
+        cleaned[key] = sanitizeComponentValueInternal(child, maxDepth - 1, visited, budget);
+      }
+    }
+    return cleaned;
+  } finally {
+    visited.delete(val);
+  }
 }
 
 /**
  * Recursively sanitizes component declarations mapping. Strips property
  * keys matching /rules/ or prefix /^mock/i dynamically.
  */
-export function sanitizeComponentObject(obj: Record<string, unknown>): Record<string, unknown> {
-  const cleaned: Record<string, unknown> = {};
-
-  for (const [key, val] of Object.entries(obj)) {
-    if (isPollutingKey(key) || key === RULES || /^mock/i.test(key)) {
-      continue;
-    }
-
-    if (key === CHILDREN && Array.isArray(val)) {
-      cleaned[key] = val.filter(childId => childId !== MOCK_RULES_CONTAINER);
-    } else if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
-      cleaned[key] = sanitizeComponentObject(val as Record<string, unknown>);
-    } else if (Array.isArray(val)) {
-      cleaned[key] = val.map(item => {
-        if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
-          return sanitizeComponentObject(item as Record<string, unknown>);
-        }
-        return item;
-      });
-    } else {
-      cleaned[key] = val;
-    }
-  }
-
-  return cleaned;
+export function sanitizeComponentObject(
+  obj: Record<string, unknown>,
+  maxDepth = MAX_DRAFT_SANITIZE_DEPTH,
+): Record<string, unknown> {
+  return sanitizeComponentValueInternal(obj, maxDepth, new WeakSet<object>(), {
+    remaining: MAX_DRAFT_NODE_VISITS,
+  }) as Record<string, unknown>;
 }
 
 const defaultV09Strategy = new V09DraftStrategy();
@@ -296,7 +360,7 @@ export function sanitizeLayout(
       if (block && typeof block === 'object' && !Array.isArray(block)) {
         return sanitizer(block as Record<string, unknown>);
       }
-      return block;
+      return sanitizeGenericValue(block);
     })
     .filter((b): b is Record<string, unknown> => b !== null);
 

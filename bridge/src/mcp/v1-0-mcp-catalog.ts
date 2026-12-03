@@ -20,8 +20,11 @@ import {
   type ComponentApi,
   type FunctionImplementation,
 } from '@a2ui/web_core/catalog';
+import type {A2uiMessage} from '@a2ui/web_core/v0_9';
 import {z} from 'zod/v3';
 
+import {A2UI_UPDATE_KEYS} from '../bridge-message.js';
+import {hasPrototypePollution} from './dynamic-value-strategy.js';
 import {
   createCallMcpToolImplementation,
   type McpClientResolver,
@@ -100,6 +103,58 @@ function getGlobalBridge(): A2uiBridgeGlobal | undefined {
   return undefined;
 }
 
+/** Checks whether a value is a non-null, non-array object. */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validates that an incoming MCP tool response message is a safe v1.0 surface-update
+ * message (`createSurface`, `updateComponents`, `updateDataModel`, or `deleteSurface`),
+ * free of prototype pollution and unexpected top-level keys (such as RPC operations).
+ */
+function isAllowedV10McpMessage(msg: unknown): msg is A2uiMessage {
+  if (!isPlainRecord(msg)) {
+    return false;
+  }
+  if (hasPrototypePollution(msg)) {
+    return false;
+  }
+  if ('version' in msg && msg['version'] !== undefined && msg['version'] !== '1.0') {
+    return false;
+  }
+  const opKeys = A2UI_UPDATE_KEYS.filter(key => msg[key] !== undefined);
+  if (opKeys.length !== 1) {
+    return false;
+  }
+  const opKey = opKeys[0];
+  if (!isPlainRecord(msg[opKey])) {
+    return false;
+  }
+  for (const key of Object.keys(msg)) {
+    if (key !== 'version' && key !== opKey && msg[key] !== undefined) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Filters an array of MCP-returned A2UI messages, dropping disallowed or polluted entries
+ * with a warning.
+ */
+function filterAllowedV10McpMessages(messages: unknown[]): A2uiMessage[] {
+  const allowed: A2uiMessage[] = [];
+  for (const msg of messages) {
+    if (isAllowedV10McpMessage(msg)) {
+      allowed.push(msg);
+    } else {
+      console.warn('[v1-0-mcp-catalog] Dropped disallowed or malformed MCP A2UI message.', msg);
+    }
+  }
+  return allowed;
+}
+
 /** Options for configuring the v1.0 MCP functions catalog. */
 export interface McpFunctionsCatalogOptions {
   /** Optional custom resolver for MCP clients. Defaults to window.a2uiBridge.getMcpClient(). */
@@ -124,7 +179,7 @@ export function createMcpFunctionsCatalog(
       return bridge?.getMcpClient?.() ?? null;
     });
 
-  const processor: McpMessageProcessor = options.processor ?? {
+  const rawProcessor: McpMessageProcessor = options.processor ?? {
     processMessages(messages) {
       const bridge = getGlobalBridge();
       bridge?.getActiveProcessor?.()?.processMessages(messages);
@@ -132,6 +187,18 @@ export function createMcpFunctionsCatalog(
     get model() {
       const bridge = getGlobalBridge();
       return bridge?.getActiveProcessor?.()?.model;
+    },
+  };
+
+  const processor: McpMessageProcessor = {
+    processMessages(messages) {
+      const allowed = filterAllowedV10McpMessages(messages);
+      if (allowed.length > 0) {
+        rawProcessor.processMessages(allowed);
+      }
+    },
+    get model() {
+      return rawProcessor.model;
     },
   };
 

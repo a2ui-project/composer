@@ -242,5 +242,43 @@ describe('V10DraftStrategy', () => {
       expect(strategy.sanitizeLayout('{}')).toBe('');
       expect(strategy.sanitizeLayout('   ')).toBe('');
     });
+
+    it('strips prototype pollution keys in 2D/3D nested arrays, top-level arrays, and v1.0 RPC blocks', () => {
+      const payload =
+        '[' +
+        '{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[{"id":"c1","component":"Grid","cells":[[[{"__proto__":{"p":1},"constructor":"x","rules":[1],"mockField":1,"ok":true}]]]}]}},' +
+        '{"version":"1.0","updateDataModel":{"surfaceId":"s1","path":"/","value":[[{"__proto__":{"p":2},"prototype":"bad","safe":2}]]}},' +
+        '{"version":"1.0","callRendererFunction":{"surfaceId":"s1","functionCallId":"fn-1","callFunction":{"@call":"render","args":[[{"__proto__":{"p":3},"constructor":"evil","x":1}]]}}},' +
+        '{"version":"1.0","agentFunctionResponse":{"functionCallId":"fn-2","value":{"nested":[[{"__proto__":{"p":4},"ok":true}]]}}},' +
+        '{"version":"1.0","callAgentFunctionResponse":{"functionCallId":"fn-3","error":{"details":{"__proto__":{"p":5},"code":"ERR"}}}},' +
+        '[[{"__proto__":{"top":1},"constructor":"evil","ok":3}]]' +
+        ']';
+      const sanitized = strategy.sanitizeLayout(payload);
+      expect(sanitized).not.toContain('__proto__');
+      expect(sanitized).not.toContain('"constructor"');
+      expect(sanitized).not.toContain('"prototype"');
+      expect(sanitized).not.toContain('"rules"');
+      expect(sanitized).not.toContain('"mockField"');
+
+      const parsed = JSON.parse(sanitized);
+      expect(parsed[0].updateComponents.components[0].cells).toEqual([[[{ok: true}]]]);
+      expect(parsed[1].updateDataModel.value).toEqual([[{safe: 2}]]);
+      expect(parsed[2].callRendererFunction.callFunction.args).toEqual([[{x: 1}]]);
+      expect(parsed[3].agentFunctionResponse.value.nested).toEqual([[{ok: true}]]);
+      expect(parsed[4].callAgentFunctionResponse.error.details).toEqual({code: 'ERR'});
+      expect(parsed[5]).toEqual([[{ok: 3}]]);
+    });
+
+    it('bounds deeply nested (> 64) inputs in v1.0 sanitizeLayout without throwing RangeError', () => {
+      let deepVal: unknown = {ok: 1};
+      for (let i = 0; i < 80; i++) {
+        deepVal = {child: deepVal};
+      }
+      const payload = JSON.stringify([
+        {version: '1.0', callRendererFunction: {functionCallId: 'fn-1', callFunction: deepVal}},
+      ]);
+      expect(() => strategy.sanitizeLayout(payload)).not.toThrow();
+      expect(strategy.sanitizeLayout(payload)).not.toBe('');
+    });
   });
 });
