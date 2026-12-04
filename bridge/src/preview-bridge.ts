@@ -34,12 +34,14 @@ import {
   BridgeMessage,
   SetBlockingStatePayload,
   SetThemePayload,
+  HighlightComponentPayload,
   DataModelChangePayload,
   CreateSurfaceCommand,
   ThemePreference,
   McpResponsePayload,
   isV10RpcEnvelopeItem,
 } from './bridge-message';
+import {ComponentInspector} from './component-inspector';
 
 import {IframeMcpClient} from './iframe-mcp-client';
 
@@ -212,6 +214,7 @@ interface ActiveRenderer {
  *    - `GET_CATALOG`: Fetches catalog metadata definitions, stripping potential JS security prefixes.
  *    - `GET_COMPONENT_USAGES`: Requests the active renderer's registered component usage samples.
  *    - `GET_DEMOS`: Requests the active renderer's registered named demos.
+ *    - `HIGHLIGHT_COMPONENT`: Outlines (or clears the outline of) the rendered instances of a component via {@link ComponentInspector}.
  *    - `SET_THEME`: Applies a light/dark theme preference and notifies the active renderer.
  *
  * 2. **Bridge ➡️ Shell (Outgoing Messages)**:
@@ -318,12 +321,20 @@ export class PreviewBridge {
   private pendingSurfaceResize: SurfaceResizePayload | null = null;
   private surfaceResizeFlushId?: ReturnType<typeof setTimeout>;
 
+  /**
+   * Outlines the rendered instances of an A2UI component on request
+   * (`HIGHLIGHT_COMPONENT`), for renderers that mark their component hosts.
+   * Initialized before `surfaceResizeObserver` because its resize callback refreshes active overlays.
+   */
+  private readonly componentInspector = new ComponentInspector();
+
   /** Handles DOM mutations and window viewport resizing to broadcast dimension updates to the host. */
   private readonly surfaceResizeObserver = new SurfaceResizeObserver(dimensions => {
     if (this.settleWhenMeasurable) {
       this.settleWhenMeasurable = false;
       this.settleMeasurableContent();
     }
+    this.componentInspector.refresh();
     this.queueSurfaceResize(
       this.contentReady === undefined
         ? dimensions
@@ -467,6 +478,7 @@ export class PreviewBridge {
       const shouldForce = this.forceNextSurfaceResize;
       this.forceNextSurfaceResize = false;
       this.dispatchSurfaceResize(shouldForce);
+      this.componentInspector.refresh();
     }, 0);
   }
 
@@ -666,6 +678,7 @@ export class PreviewBridge {
     this.sendMessage({
       type: PreviewBridgeMessageType.RENDERER_READY,
       supportsRenderId: true,
+      supportsHighlight: true,
     });
     // The host ignores RENDERER_READY until it has the catalog it already asked for,
     // so a request the previous renderer left unanswered is answered now.
@@ -674,6 +687,7 @@ export class PreviewBridge {
     }
 
     this.dispatchSurfaceResize(true);
+    this.componentInspector.start();
 
     const attachConnection = {
       unsubscribe: () => {
@@ -687,6 +701,7 @@ export class PreviewBridge {
           this.deferredFollowUpRenders.length = 0;
           this.activeRenderer = null;
           this.activeProtocolVersion = 'v0.9';
+          this.componentInspector.stop();
         }
         surfaceConnection.unsubscribe();
         this.activeConnections.delete(attachConnection);
@@ -736,6 +751,7 @@ export class PreviewBridge {
       this.surfaceResizeFlushId = undefined;
     }
     this.pendingSurfaceResize = null;
+    this.componentInspector.stop();
     if (typeof window !== 'undefined') {
       window.removeEventListener('message', this.messageListener);
     }
@@ -885,6 +901,10 @@ export class PreviewBridge {
         this.handleSetTheme(data.payload);
         break;
 
+      case PreviewBridgeMessageType.HIGHLIGHT_COMPONENT:
+        this.handleHighlightComponent(data.payload);
+        break;
+
       default:
         console.warn(`PreviewBridge: Unrecognized incoming message type: ${data.type}`);
     }
@@ -897,6 +917,27 @@ export class PreviewBridge {
     const payloadObj = payload as McpResponsePayload | undefined;
     if (!payloadObj || typeof payloadObj.requestId !== 'string') return;
     this.mcpClient?.handleResponse(payloadObj);
+  }
+
+  /**
+   * Handles incoming requests to outline (or stop outlining) the rendered
+   * instances of a component.
+   */
+  private handleHighlightComponent(payload: unknown): void {
+    if (!this.activeRenderer) return;
+    const payloadObj =
+      payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as Partial<HighlightComponentPayload>)
+        : null;
+    if (typeof payloadObj?.surfaceId !== 'string' || typeof payloadObj.componentId !== 'string') {
+      this.componentInspector.clearHighlight();
+      return;
+    }
+    this.componentInspector.highlight({
+      surfaceId: payloadObj.surfaceId,
+      componentId: payloadObj.componentId,
+      ...(typeof payloadObj.label === 'string' ? {label: payloadObj.label} : {}),
+    });
   }
 
   /**
@@ -1202,6 +1243,14 @@ export class PreviewBridge {
       }
     }
     activeSurfaceIds.clear();
+    // During a two-step createSurface remount (scheduleResize === false), hide
+    // overlays while the surface is unmounted and let scheduleSurfaceResize()
+    // refresh the active highlight once the remounted DOM settles.
+    if (scheduleResize) {
+      this.componentInspector.clearHighlight();
+    } else {
+      this.componentInspector.clearOverlays();
+    }
 
     if (config.onSurfaceCleared) {
       config.onSurfaceCleared();

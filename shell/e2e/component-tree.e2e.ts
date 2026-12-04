@@ -14,10 +14,38 @@
  * limitations under the License.
  */
 
+import {type Page} from '@playwright/test';
 import {expect, test} from './fixtures';
 import {previewFrame} from '../src/app/preview/testing/preview-frame-locators';
 import {RENDERER_URLS} from '../src/app/preview/testing/renderer-urls';
+import {ComposerPanelId} from '../src/app/shell/composer-workspace/composer-panel-id';
 import {getMonacoContent, resetStorageOnce} from './helpers';
+
+async function dockPanelRight(page: Page, panelId: ComposerPanelId): Promise<boolean> {
+  return page.evaluate(id => {
+    const host = document.querySelector('a2ui-composer-workspace');
+    if (!host) return false;
+    const workspace = (
+      window as unknown as {
+        ng?: {
+          getComponent: (el: Element) => {
+            composerDockview?: {
+              api: {
+                getGroupPanel: (panelId: string) => {
+                  api: {group: unknown; moveTo: (opts: unknown) => void};
+                };
+              };
+            };
+          };
+        };
+      }
+    ).ng?.getComponent(host);
+    const panel = workspace?.composerDockview?.api?.getGroupPanel(id);
+    if (!panel) return false;
+    panel.api.moveTo({group: panel.api.group, position: 'right'});
+    return true;
+  }, panelId);
+}
 
 test.beforeEach(async ({page}) => {
   await resetStorageOnce(page, {
@@ -121,6 +149,61 @@ test.describe('Component Tree Panel', () => {
           }),
         ]),
       );
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('highlights the preview component on hover and focus and clears when unhovered or blurred', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.goto(`/?renderer=${RENDERER_URLS.angular}`);
+
+    const preview = previewFrame(page);
+    const searchButton = preview.getByRole('button', {name: 'Search Cars'});
+    await expect(searchButton).toBeVisible();
+
+    // Dock Component Tree beside Rendered A2UI Preview so both panels stay visible together.
+    expect(await dockPanelRight(page, ComposerPanelId.ComponentTree)).toBe(true);
+    await expect(searchButton).toBeVisible();
+
+    // TODO: Remove this fallback once renderer hosts stamp data-a2ui-surface-id
+    // and data-a2ui-component-id on rendered components.
+    await searchButton.evaluate(button => {
+      if (document.querySelector('[data-a2ui-component-id="book_button"]')) return;
+      button.setAttribute('data-a2ui-surface-id', 'sample-surface');
+      button.setAttribute('data-a2ui-component-id', 'book_button');
+    });
+
+    const bookButtonRow = page.getByRole('treeitem', {name: /#book_button\b/});
+    const overlays = preview.locator('[data-a2ui-inspector-overlay] > div');
+
+    await bookButtonRow.hover();
+    await expect(overlays).toHaveCount(1);
+    await expect(overlays.first()).toBeVisible();
+    await expect(overlays.first()).toContainText('Button #book_button');
+
+    const [buttonBox, overlayBox] = await Promise.all([
+      searchButton.boundingBox(),
+      overlays.first().boundingBox(),
+    ]);
+    expect(buttonBox).not.toBeNull();
+    expect(overlayBox).not.toBeNull();
+    expect(Math.abs(overlayBox!.x - buttonBox!.x)).toBeLessThanOrEqual(4);
+    expect(Math.abs(overlayBox!.y - buttonBox!.y)).toBeLessThanOrEqual(4);
+    expect(Math.abs(overlayBox!.width - buttonBox!.width)).toBeLessThanOrEqual(4);
+    expect(Math.abs(overlayBox!.height - buttonBox!.height)).toBeLessThanOrEqual(4);
+
+    await page.getByRole('tab', {name: 'Component Tree'}).hover();
+    await expect(overlays).toHaveCount(0);
+
+    await bookButtonRow.focus();
+    await expect(overlays).toHaveCount(1);
+    await expect(overlays.first()).toBeVisible();
+    await expect(overlays.first()).toContainText('Button #book_button');
+
+    await bookButtonRow.blur();
+    await expect(overlays).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });

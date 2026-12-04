@@ -36,6 +36,12 @@ export enum PreviewBridgeMessageType {
   GET_COMPONENT_USAGES = 'GET_COMPONENT_USAGES',
   /** Host requests interactive demo scenarios from the preview iframe. */
   GET_DEMOS = 'GET_DEMOS',
+  /**
+   * Asks the renderer to outline the rendered instances of a component (or
+   * to clear the outline). Only sent to renderers that advertise
+   * {@link BridgeMessage.supportsHighlight}. See {@link HighlightComponentPayload}.
+   */
+  HIGHLIGHT_COMPONENT = 'HIGHLIGHT_COMPONENT',
   /** Dispatches an MCP tool request across the preview boundary. */
   MCP_REQUEST = 'MCP_REQUEST',
   /** Delivers an MCP tool response across the preview boundary. */
@@ -74,6 +80,16 @@ export enum ThemePreference {
 export declare interface SetThemePayload {
   /** Target theme preference mode. */
   theme: ThemePreference;
+}
+
+/** Payload for HIGHLIGHT_COMPONENT message type. */
+export declare interface HighlightComponentPayload {
+  /** The surface containing the component to outline, or null to clear the outline. */
+  surfaceId: string | null;
+  /** The component to outline, or null to clear the outline. */
+  componentId: string | null;
+  /** Optional label shown next to the outline. */
+  label?: string;
 }
 
 /**
@@ -119,6 +135,8 @@ export declare interface BridgeMessage {
   renderId?: string;
   /** Capability flag announced on RENDERER_READY when the bridge echoes renderId. */
   supportsRenderId?: boolean;
+  /** Capability flag announced on RENDERER_READY when the bridge handles HIGHLIGHT_COMPONENT. */
+  supportsHighlight?: boolean;
   /** Extensible custom properties. */
   [key: string]: unknown;
 }

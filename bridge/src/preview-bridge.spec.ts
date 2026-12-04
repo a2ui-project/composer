@@ -21,6 +21,8 @@ import {
   SurfaceGroupLike,
   SurfaceInstance,
   RendererConfig,
+  COMPONENT_ID_ATTRIBUTE,
+  SURFACE_ID_ATTRIBUTE,
   safeSerialize,
 } from './index';
 import {PreviewBridgeMessageType, ThemePreference} from './bridge-message';
@@ -4177,6 +4179,205 @@ describe('PreviewBridge Core API Runtime', () => {
           bridge.callAgentFunction('surface-1', {'@call': 'orderCoffee'}),
         ).rejects.toThrow(/No active renderer processor with callAgentFunction/);
       });
+    });
+  });
+
+  describe('HIGHLIGHT_COMPONENT Handling', () => {
+    let hostElement: HTMLElement;
+    let hostChild: HTMLElement;
+    let activeConnection: {unsubscribe(): void} | null = null;
+
+    function attachMockRenderer() {
+      activeConnection = bridge.attachRenderer(
+        {processMessages: vi.fn()},
+        {
+          surfaceGroup: {
+            onSurfaceCreated: {subscribe: vi.fn().mockReturnValue({unsubscribe: vi.fn()})},
+          } as unknown as SurfaceGroupLike,
+          onSurfaceReady: vi.fn(),
+        },
+      );
+      return activeConnection;
+    }
+
+    function dispatchParentMessage(type: PreviewBridgeMessageType, payload: unknown): void {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: window.parent,
+          origin: window.location.origin,
+          data: {type, payload},
+        }),
+      );
+    }
+
+    function overlays(): HTMLElement[] {
+      return Array.from(
+        document.querySelectorAll<HTMLElement>('[data-a2ui-inspector-overlay] > div'),
+      );
+    }
+
+    beforeEach(() => {
+      hostElement = document.createElement('a2ui-v09-component-host');
+      hostElement.setAttribute(SURFACE_ID_ATTRIBUTE, 's1');
+      hostElement.setAttribute(COMPONENT_ID_ATTRIBUTE, 'title');
+      hostChild = document.createElement('span');
+      vi.spyOn(hostChild, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 24, 80, 20));
+      hostElement.appendChild(hostChild);
+      document.body.appendChild(hostElement);
+    });
+
+    afterEach(() => {
+      activeConnection?.unsubscribe();
+      activeConnection = null;
+      vi.useRealTimers();
+      hostElement.remove();
+    });
+
+    it('advertises supportsHighlight in the RENDERER_READY handshake', () => {
+      const spy = vi.spyOn(window.parent, 'postMessage');
+
+      attachMockRenderer();
+
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: PreviewBridgeMessageType.RENDERER_READY,
+          supportsHighlight: true,
+        }),
+        window.location.origin,
+      );
+    });
+
+    it('outlines the matching component host with its label', () => {
+      attachMockRenderer();
+
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+        label: 'Text #title',
+      });
+
+      expect(overlays()).toHaveLength(1);
+      expect(overlays()[0].textContent).toBe('Text #title');
+    });
+
+    it('ignores a non-string label instead of stringifying it', () => {
+      attachMockRenderer();
+
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+        label: {bad: true},
+      });
+
+      expect(overlays()).toHaveLength(1);
+      expect(overlays()[0].textContent).toBe('');
+    });
+
+    it.each<[string, unknown]>([
+      ['null componentId', {surfaceId: 's1', componentId: null}],
+      ['non-string surfaceId', {surfaceId: 123, componentId: 'title'}],
+      ['null payload', null],
+    ])('clears the active highlight on %s', (_caseName, clearPayload) => {
+      attachMockRenderer();
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, clearPayload);
+
+      expect(overlays()).toHaveLength(0);
+    });
+
+    it('ignores HIGHLIGHT_COMPONENT before a renderer attaches', () => {
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+
+      expect(document.querySelector('[data-a2ui-inspector-overlay]')).toBeNull();
+    });
+
+    it('ignores HIGHLIGHT_COMPONENT after the renderer detaches', () => {
+      const conn = attachMockRenderer();
+      conn.unsubscribe();
+
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+
+      expect(document.querySelector('[data-a2ui-inspector-overlay]')).toBeNull();
+    });
+
+    it('repositions active highlights when surface dimensions change via SurfaceResizeObserver', () => {
+      attachMockRenderer();
+      let currentRect = new DOMRect(12, 24, 80, 20);
+      vi.spyOn(hostChild, 'getBoundingClientRect').mockImplementation(() => currentRect);
+      // Non-empty body so SurfaceResizeObserver reports dimensions.
+      vi.spyOn(document.body, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+
+      currentRect = new DOMRect(12, 88, 80, 20);
+      bridge.dispatchSurfaceResize(true);
+
+      expect(overlays()[0].style.top).toBe('88px');
+    });
+
+    it('clears the highlight overlay on RENDER_A2UI reset', () => {
+      attachMockRenderer();
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, null);
+
+      expect(overlays()).toHaveLength(0);
+    });
+
+    it('removes the highlight overlay container when the renderer detaches', () => {
+      const conn = attachMockRenderer();
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+
+      conn.unsubscribe();
+
+      expect(document.querySelector('[data-a2ui-inspector-overlay]')).toBeNull();
+    });
+
+    it('restores the active highlight after a two-step createSurface remount', () => {
+      vi.useFakeTimers();
+      attachMockRenderer();
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+        label: 'Text #title',
+      });
+
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, [
+        {
+          version: 'v0.9',
+          createSurface: {
+            surfaceId: 's1',
+            catalogId: 'basic',
+            components: [{id: 'title', component: 'Text', text: 'Updated'}],
+          },
+        },
+      ]);
+
+      // Step 1 reset hides the stale overlay before the remount runs.
+      expect(overlays()).toHaveLength(0);
+
+      // Step 2 mounts and schedules post-render resize + highlight refresh.
+      vi.runAllTimers();
+      expect(overlays()).toHaveLength(1);
+      expect(overlays()[0].textContent).toBe('Text #title');
     });
   });
 });
