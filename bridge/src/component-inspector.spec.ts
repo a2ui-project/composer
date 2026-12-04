@@ -260,4 +260,20 @@ describe('ComponentInspector', () => {
     expect(label.style.left).toBe('');
     expect(label.style.bottom).toBe('100%');
   });
+
+  it('falls back to element bounds when getComputedStyle returns null', () => {
+    const text = document.createElement('my-text');
+    vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 30, 40));
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue(null as unknown as CSSStyleDeclaration);
+    document.body.append(host('s1', 'root', text));
+
+    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+
+    expect(overlayRect(overlays()[0])).toEqual({
+      left: '10px',
+      top: '20px',
+      width: '30px',
+      height: '40px',
+    });
+  });
 });

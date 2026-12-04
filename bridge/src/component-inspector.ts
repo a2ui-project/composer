@@ -53,23 +53,22 @@ interface Rect {
 export class ComponentInspector {
   private overlayContainer: HTMLElement | null = null;
   private lastHighlight: HighlightComponentPayload | null = null;
-  private listening = false;
-  private readonly repositionListener = () => this.refresh();
+  private repositionListener?: () => void;
 
   /** Starts listening for scroll and resize events to keep highlights aligned. */
   start(): void {
-    if (this.listening || typeof window === 'undefined') return;
+    if (this.repositionListener || typeof window === 'undefined') return;
+    this.repositionListener = () => this.refresh();
     window.addEventListener('scroll', this.repositionListener, true);
     window.addEventListener('resize', this.repositionListener);
-    this.listening = true;
   }
 
   /** Stops listening and clears and removes any highlight overlay. */
   stop(): void {
-    if (this.listening && typeof window !== 'undefined') {
+    if (this.repositionListener && typeof window !== 'undefined') {
       window.removeEventListener('scroll', this.repositionListener, true);
       window.removeEventListener('resize', this.repositionListener);
-      this.listening = false;
+      this.repositionListener = undefined;
     }
     this.clearHighlight();
     this.overlayContainer?.remove();
@@ -177,7 +176,8 @@ export class ComponentInspector {
  * descends into children whenever `element` does not form its own enclosing box.
  */
 function boundsOf(element: Element): Rect | null {
-  const display = typeof getComputedStyle === 'function' ? getComputedStyle(element).display : '';
+  const style = typeof getComputedStyle === 'function' ? getComputedStyle(element) : null;
+  const display = style?.display ?? '';
   if (display === 'none') return null;
 
   const rect = element.getBoundingClientRect();
