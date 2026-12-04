@@ -144,6 +144,33 @@ export class ComponentTreeHarness extends ComponentHarness {
   }
 
   /**
+   * Blurs the matching `#id` row (at the given occurrence).
+   */
+  async blurRow(id: string, occurrence = 0): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].blur();
+  }
+
+  /**
+   * Hovers the matching `#id` row (at the given occurrence).
+   */
+  async hoverRow(id: string, occurrence = 0): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].hover();
+  }
+
+  /**
+   * Moves the pointer away from the matching `#id` row (at the given occurrence).
+   */
+  async unhoverRow(id: string, occurrence = 0): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].unhover();
+  }
+
+  /**
    * Focuses the matching `#id` row (at the given occurrence) and dispatches the given key.
    */
   async pressKeyOnRow(id: string, key: string | TestKey, occurrence = 0): Promise<void> {
@@ -259,6 +286,18 @@ class ComponentTreeRowHarness extends ComponentHarness {
 
   async focus(): Promise<void> {
     await (await this.host()).focus();
+  }
+
+  async blur(): Promise<void> {
+    await (await this.host()).blur();
+  }
+
+  async hover(): Promise<void> {
+    await (await this.host()).hover();
+  }
+
+  async unhover(): Promise<void> {
+    await (await this.host()).mouseAway();
   }
 
   async pressKey(key: string | TestKey): Promise<void> {

@@ -19,6 +19,7 @@ import {
   UpdateDataModelDetails,
   SetBlockingStatePayload,
   SetThemePayload,
+  HighlightComponentPayload,
   DataModelChangePayload,
   ThemePreference,
 } from 'a2ui-bridge';
@@ -263,6 +264,46 @@ export class CrossFrameValidator {
 
       case PreviewBridgeMessageType.SEND_TO_SERVER: {
         return CrossFrameValidator.validateSendToServerPayload(msgPayload, errors, logger);
+      }
+
+      case PreviewBridgeMessageType.HIGHLIGHT_COMPONENT: {
+        if (!msgPayload || typeof msgPayload !== 'object' || Array.isArray(msgPayload)) {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: must be an object.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        const highlightPayload = msgPayload as Partial<HighlightComponentPayload>;
+        if (highlightPayload.surfaceId !== null && typeof highlightPayload.surfaceId !== 'string') {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a string or null.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        if (
+          highlightPayload.componentId !== null &&
+          typeof highlightPayload.componentId !== 'string'
+        ) {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a string or null.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        if (highlightPayload.label !== undefined && typeof highlightPayload.label !== 'string') {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: label must be a string if present.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        return true;
       }
 
       default: {
