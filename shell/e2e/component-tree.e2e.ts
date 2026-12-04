@@ -18,24 +18,31 @@ import {type Page} from '@playwright/test';
 import {expect, test} from './fixtures';
 import {previewFrame} from '../src/app/preview/testing/preview-frame-locators';
 import {RENDERER_URLS} from '../src/app/preview/testing/renderer-urls';
+import {ComposerPanelId} from '../src/app/shell/composer-workspace/composer-panel-id';
 import {getMonacoContent, resetStorageOnce} from './helpers';
 
-async function dockPanelRight(page: Page, panelId: string): Promise<boolean> {
+async function dockPanelRight(page: Page, panelId: ComposerPanelId): Promise<boolean> {
   return page.evaluate(id => {
+    const host = document.querySelector('a2ui-composer-workspace');
+    if (!host) return false;
     const workspace = (
       window as unknown as {
         ng?: {
           getComponent: (el: Element) => {
             composerDockview?: {
-              api: {getGroupPanel: (panelId: string) => {api: {moveTo: (opts: unknown) => void}}};
+              api: {
+                getGroupPanel: (panelId: string) => {
+                  api: {group: unknown; moveTo: (opts: unknown) => void};
+                };
+              };
             };
           };
         };
       }
-    ).ng?.getComponent(document.querySelector('a2ui-composer-workspace')!);
+    ).ng?.getComponent(host);
     const panel = workspace?.composerDockview?.api?.getGroupPanel(id);
     if (!panel) return false;
-    panel.api.moveTo({position: 'right'});
+    panel.api.moveTo({group: panel.api.group, position: 'right'});
     return true;
   }, panelId);
 }
@@ -157,10 +164,11 @@ test.describe('Component Tree Panel', () => {
     await expect(searchButton).toBeVisible();
 
     // Dock Component Tree beside Rendered A2UI Preview so both panels stay visible together.
-    expect(await dockPanelRight(page, 'component-tree')).toBe(true);
+    expect(await dockPanelRight(page, ComposerPanelId.ComponentTree)).toBe(true);
+    await expect(searchButton).toBeVisible();
 
-    // TODO: Remove this fallback once @a2ui/angular is bumped to a release that
-    // stamps data-a2ui-surface-id / data-a2ui-component-id on ComponentHostComponent.
+    // TODO: Remove this fallback once renderer hosts stamp data-a2ui-surface-id
+    // and data-a2ui-component-id on rendered components.
     await searchButton.evaluate(button => {
       if (document.querySelector('[data-a2ui-component-id="book_button"]')) return;
       button.setAttribute('data-a2ui-surface-id', 'sample-surface');
@@ -172,13 +180,26 @@ test.describe('Component Tree Panel', () => {
 
     await bookButtonRow.hover();
     await expect(overlays).toHaveCount(1);
+    await expect(overlays.first()).toBeVisible();
     await expect(overlays.first()).toContainText('Button #book_button');
 
-    await page.locator('a2ui-composer-component-tree .surface-header').hover();
+    const [buttonBox, overlayBox] = await Promise.all([
+      searchButton.boundingBox(),
+      overlays.first().boundingBox(),
+    ]);
+    expect(buttonBox).not.toBeNull();
+    expect(overlayBox).not.toBeNull();
+    expect(Math.abs(overlayBox!.x - buttonBox!.x)).toBeLessThanOrEqual(4);
+    expect(Math.abs(overlayBox!.y - buttonBox!.y)).toBeLessThanOrEqual(4);
+    expect(Math.abs(overlayBox!.width - buttonBox!.width)).toBeLessThanOrEqual(4);
+    expect(Math.abs(overlayBox!.height - buttonBox!.height)).toBeLessThanOrEqual(4);
+
+    await page.getByRole('tab', {name: 'Component Tree'}).hover();
     await expect(overlays).toHaveCount(0);
 
     await bookButtonRow.focus();
     await expect(overlays).toHaveCount(1);
+    await expect(overlays.first()).toBeVisible();
     await expect(overlays.first()).toContainText('Button #book_button');
 
     await bookButtonRow.blur();
