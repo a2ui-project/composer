@@ -54,23 +54,26 @@ export class ComponentInspector {
   private overlayContainer: HTMLElement | null = null;
   private lastHighlight: HighlightComponentPayload | null = null;
   private repositionListener?: () => void;
+  private pendingRefreshFrame?: number;
+  private readonly shadowScrollRoots = new Set<ShadowRoot>();
 
   /** Starts listening for scroll and resize events to keep highlights aligned. */
   start(): void {
     if (this.repositionListener || typeof window === 'undefined') return;
-    this.repositionListener = () => this.refresh();
+    this.repositionListener = () => this.scheduleRefresh();
     window.addEventListener('scroll', this.repositionListener, true);
     window.addEventListener('resize', this.repositionListener);
+    this.refresh();
   }
 
   /** Stops listening and clears and removes any highlight overlay. */
   stop(): void {
+    this.clearHighlight();
     if (this.repositionListener && typeof window !== 'undefined') {
       window.removeEventListener('scroll', this.repositionListener, true);
       window.removeEventListener('resize', this.repositionListener);
       this.repositionListener = undefined;
     }
-    this.clearHighlight();
     this.overlayContainer?.remove();
     this.overlayContainer = null;
   }
@@ -80,21 +83,32 @@ export class ComponentInspector {
    * the outline if it has no component.
    */
   highlight(payload: HighlightComponentPayload): void {
-    this.clearHighlight();
     const {surfaceId, componentId, label} = payload;
-    if (surfaceId == null || componentId == null) return;
-    this.lastHighlight = payload;
-    if (typeof document === 'undefined' || !document.body) return;
-    for (const host of Array.from(document.querySelectorAll(`[${COMPONENT_ID_ATTRIBUTE}]`))) {
-      if (
-        host.getAttribute(SURFACE_ID_ATTRIBUTE) !== surfaceId ||
-        host.getAttribute(COMPONENT_ID_ATTRIBUTE) !== componentId
-      ) {
-        continue;
-      }
-      const rect = boundsOf(host);
-      if (rect) this.addOverlay(rect, label);
+    if (surfaceId == null || componentId == null) {
+      this.clearHighlight();
+      return;
     }
+    this.lastHighlight = payload;
+    if (typeof document === 'undefined' || !document.body) {
+      this.clearOverlays();
+      return;
+    }
+    this.cancelScheduledRefresh();
+
+    // Read all matching hosts and bounds before mutating overlay DOM to avoid layout thrashing.
+    const hosts = collectMatchingHosts(document.body, surfaceId, componentId);
+    const rects = hosts.map(boundsOf).filter((rect): rect is Rect => rect !== null);
+    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+
+    this.clearShadowScrollListeners();
+    this.attachShadowScrollListeners(hosts);
+    if (rects.length === 0) {
+      this.overlayContainer?.replaceChildren();
+      return;
+    }
+    this.ensureOverlayContainer().replaceChildren(
+      ...rects.map(rect => this.createOverlay(rect, label, viewportWidth)),
+    );
   }
 
   /** Recomputes overlay boxes for the active highlight, if any. */
@@ -104,7 +118,9 @@ export class ComponentInspector {
 
   /** Removes any rendered overlay elements without clearing the active highlight target. */
   clearOverlays(): void {
-    if (this.overlayContainer) this.overlayContainer.textContent = '';
+    this.cancelScheduledRefresh();
+    this.clearShadowScrollListeners();
+    this.overlayContainer?.replaceChildren();
   }
 
   /** Removes any highlight outline and clears the active highlight target. */
@@ -113,7 +129,7 @@ export class ComponentInspector {
     this.clearOverlays();
   }
 
-  private addOverlay(rect: Rect, label: string | undefined): void {
+  private ensureOverlayContainer(): HTMLElement {
     if (!this.overlayContainer || !this.overlayContainer.isConnected) {
       this.overlayContainer = document.createElement('div');
       this.overlayContainer.setAttribute(OVERLAY_ATTRIBUTE, '');
@@ -129,6 +145,10 @@ export class ComponentInspector {
       });
       document.body.appendChild(this.overlayContainer);
     }
+    return this.overlayContainer;
+  }
+
+  private createOverlay(rect: Rect, label: string | undefined, viewportWidth: number): HTMLElement {
     const overlay = document.createElement('div');
     Object.assign(overlay.style, {
       position: 'fixed',
@@ -146,8 +166,7 @@ export class ComponentInspector {
       const labelElement = document.createElement('div');
       labelElement.textContent = label;
       const fitsAbove = rect.top >= LABEL_TOP_CLEARANCE_PX;
-      const alignRight =
-        typeof window !== 'undefined' && window.innerWidth > 0 && rect.left > window.innerWidth / 2;
+      const alignRight = viewportWidth > 0 && rect.left > viewportWidth / 2;
       const edgeOffset = fitsAbove ? '-2px' : '0';
       const insideTop =
         rect.top < 0 && rect.bottom > LABEL_TOP_CLEARANCE_PX ? `${Math.ceil(-rect.top)}px` : '0';
@@ -165,15 +184,91 @@ export class ComponentInspector {
       });
       overlay.appendChild(labelElement);
     }
-    this.overlayContainer.appendChild(overlay);
+    return overlay;
+  }
+
+  private scheduleRefresh(): void {
+    if (!this.lastHighlight || this.pendingRefreshFrame !== undefined) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      this.refresh();
+      return;
+    }
+    this.pendingRefreshFrame = requestAnimationFrame(() => {
+      this.pendingRefreshFrame = undefined;
+      this.refresh();
+    });
+  }
+
+  private cancelScheduledRefresh(): void {
+    if (this.pendingRefreshFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.pendingRefreshFrame);
+    }
+    this.pendingRefreshFrame = undefined;
+  }
+
+  private attachShadowScrollListeners(hosts: readonly Element[]): void {
+    if (!this.repositionListener || typeof ShadowRoot === 'undefined') return;
+    for (const host of hosts) {
+      let node: Node | null = host;
+      while (node) {
+        if (node instanceof ShadowRoot) {
+          if (this.shadowScrollRoots.has(node)) break;
+          node.addEventListener('scroll', this.repositionListener, true);
+          this.shadowScrollRoots.add(node);
+          node = node.host;
+        } else if (node instanceof Element && node.assignedSlot) {
+          node = node.assignedSlot;
+        } else {
+          node = node.parentNode;
+        }
+      }
+    }
+  }
+
+  private clearShadowScrollListeners(): void {
+    if (this.repositionListener) {
+      for (const root of this.shadowScrollRoots) {
+        root.removeEventListener('scroll', this.repositionListener, true);
+      }
+    }
+    this.shadowScrollRoots.clear();
   }
 }
 
 /**
- * The union of the visible boxes rendered under `element`. Component hosts
- * typically use `display: contents`, and Angular catalog hosts often default
- * to `display: inline` around block or taller `inline-block` children, so this
- * descends into children whenever `element` does not form its own enclosing box.
+ * Collects elements matching `(surfaceId, componentId)` across `root` and any
+ * nested open Shadow DOM trees, skipping the inspector's own overlay container.
+ */
+function collectMatchingHosts(
+  root: ParentNode,
+  surfaceId: string,
+  componentId: string,
+  out: Element[] = [],
+): Element[] {
+  for (let el = root.firstElementChild; el; el = el.nextElementSibling) {
+    if (el.hasAttribute(OVERLAY_ATTRIBUTE)) continue;
+    if (
+      el.getAttribute(SURFACE_ID_ATTRIBUTE) === surfaceId &&
+      el.getAttribute(COMPONENT_ID_ATTRIBUTE) === componentId
+    ) {
+      out.push(el);
+    }
+    if (el.shadowRoot) {
+      collectMatchingHosts(el.shadowRoot, surfaceId, componentId, out);
+    }
+    if (el.firstElementChild) {
+      collectMatchingHosts(el, surfaceId, componentId, out);
+    }
+  }
+  return out;
+}
+
+/**
+ * Returns the union of the visible boxes rendered under `element`. Component
+ * hosts typically use `display: contents`, and Angular catalog hosts often
+ * default to `display: inline` around block or taller `inline-block` children,
+ * so this descends into light and open shadow children whenever `element` does
+ * not form its own enclosing box.
  */
 function boundsOf(element: Element): Rect | null {
   const style = typeof getComputedStyle === 'function' ? getComputedStyle(element) : null;
@@ -187,7 +282,10 @@ function boundsOf(element: Element): Rect | null {
   }
 
   let union: Rect | null = hasArea && display !== 'contents' ? rect : null;
-  for (const child of Array.from(element.children)) {
+  const children = element.shadowRoot
+    ? [...Array.from(element.shadowRoot.children), ...Array.from(element.children)]
+    : Array.from(element.children);
+  for (const child of children) {
     const childRect = boundsOf(child);
     if (!childRect) continue;
     union = union

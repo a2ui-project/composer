@@ -48,6 +48,7 @@ describe('ComponentInspector', () => {
   afterEach(() => {
     inspector.stop();
     document.body.textContent = '';
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -115,6 +116,7 @@ describe('ComponentInspector', () => {
   });
 
   it('repositions overlays on scroll and resize while started and cleans up on stop', () => {
+    vi.useFakeTimers();
     const text = document.createElement('my-text');
     let currentRect = new DOMRect(10, 40, 30, 20);
     vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
@@ -126,10 +128,12 @@ describe('ComponentInspector', () => {
 
     currentRect = new DOMRect(10, 15, 30, 20);
     window.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersToNextFrame();
     expect(overlays()[0].style.top).toBe('15px');
 
     currentRect = new DOMRect(25, 30, 50, 20);
     window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersToNextFrame();
     expect([overlays()[0].style.left, overlays()[0].style.width]).toEqual(['25px', '50px']);
 
     inspector.stop();
@@ -275,5 +279,178 @@ describe('ComponentInspector', () => {
       width: '30px',
       height: '40px',
     });
+  });
+
+  it('finds and outlines hosts inside nested open Shadow DOM trees', () => {
+    const appRoot = document.createElement('div');
+    const appShadow = appRoot.attachShadow({mode: 'open'});
+    const surfaceEl = document.createElement('div');
+    const surfaceShadow = surfaceEl.attachShadow({mode: 'open'});
+    const button = document.createElement('button');
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(14, 28, 90, 32));
+    surfaceShadow.append(host('s1', 'btn', button));
+    appShadow.append(surfaceEl);
+    document.body.append(appRoot);
+
+    inspector.highlight({surfaceId: 's1', componentId: 'btn', label: 'Button #btn'});
+
+    const [overlay] = overlays();
+    expect(overlayRect(overlay)).toEqual({
+      left: '14px',
+      top: '28px',
+      width: '90px',
+      height: '32px',
+    });
+    expect(overlay.textContent).toBe('Button #btn');
+  });
+
+  it('computes bounds from shadowRoot children for display: contents shadow hosts', () => {
+    const hostEl = host('s1', 'card');
+    hostEl.style.display = 'contents';
+    vi.spyOn(hostEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 0));
+    const shadow = hostEl.attachShadow({mode: 'open'});
+    const content = document.createElement('section');
+    vi.spyOn(content, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 34, 200, 80));
+    shadow.append(content);
+    document.body.append(hostEl);
+
+    inspector.highlight({surfaceId: 's1', componentId: 'card'});
+
+    expect(overlayRect(overlays()[0])).toEqual({
+      left: '12px',
+      top: '34px',
+      width: '200px',
+      height: '80px',
+    });
+  });
+
+  it('repositions overlays when an element inside a Shadow DOM scrolls', () => {
+    vi.useFakeTimers();
+    const appRoot = document.createElement('div');
+    const appShadow = appRoot.attachShadow({mode: 'open'});
+    const scroller = document.createElement('div');
+    const item = document.createElement('my-text');
+    let currentRect = new DOMRect(10, 60, 100, 24);
+    vi.spyOn(item, 'getBoundingClientRect').mockImplementation(() => currentRect);
+    scroller.append(host('s1', 'item', item));
+    appShadow.append(scroller);
+    document.body.append(appRoot);
+    inspector.start();
+    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+
+    currentRect = new DOMRect(10, 22, 100, 24);
+    // Element scroll events are non-composed and do not cross shadow boundaries to window.
+    scroller.dispatchEvent(new Event('scroll', {bubbles: false, composed: false}));
+    vi.advanceTimersToNextFrame();
+
+    expect(overlays()[0].style.top).toBe('22px');
+  });
+
+  it('removes shadow scroll listeners on stop', () => {
+    const appRoot = document.createElement('div');
+    const appShadow = appRoot.attachShadow({mode: 'open'});
+    const item = document.createElement('my-text');
+    vi.spyOn(item, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 60, 100, 24));
+    appShadow.append(host('s1', 'item', item));
+    document.body.append(appRoot);
+    inspector.start();
+    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+    const removeListenerSpy = vi.spyOn(appShadow, 'removeEventListener');
+
+    inspector.stop();
+
+    expect(removeListenerSpy).toHaveBeenCalledWith('scroll', expect.any(Function), true);
+  });
+
+  it('repositions overlays when a Shadow DOM container scrolls a slotted light-DOM host', () => {
+    vi.useFakeTimers();
+    const card = document.createElement('div');
+    const cardShadow = card.attachShadow({mode: 'open'});
+    const scroller = document.createElement('div');
+    scroller.append(document.createElement('slot'));
+    cardShadow.append(scroller);
+
+    const item = document.createElement('my-text');
+    let currentRect = new DOMRect(10, 60, 100, 24);
+    vi.spyOn(item, 'getBoundingClientRect').mockImplementation(() => currentRect);
+    card.append(host('s1', 'item', item));
+    document.body.append(card);
+
+    inspector.start();
+    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+    expect(overlays()[0].style.top).toBe('60px');
+
+    currentRect = new DOMRect(10, 18, 100, 24);
+    scroller.dispatchEvent(new Event('scroll', {bubbles: false, composed: false}));
+    vi.advanceTimersToNextFrame();
+
+    expect(overlays()[0].style.top).toBe('18px');
+  });
+
+  it('coalesces multiple scroll and resize events into a single animation frame refresh', () => {
+    vi.useFakeTimers();
+    const text = document.createElement('my-text');
+    let currentRect = new DOMRect(10, 40, 30, 20);
+    const rectSpy = vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
+    document.body.append(host('s1', 'root', text));
+
+    inspector.start();
+    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    rectSpy.mockClear();
+
+    currentRect = new DOMRect(10, 20, 30, 20);
+    window.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    vi.advanceTimersToNextFrame();
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+    expect(overlays()[0].style.top).toBe('20px');
+  });
+
+  it('cancels a pending animation frame refresh when clearHighlight runs before the frame fires', () => {
+    vi.useFakeTimers();
+    const text = document.createElement('my-text');
+    const rectSpy = vi
+      .spyOn(text, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(10, 40, 30, 20));
+    document.body.append(host('s1', 'root', text));
+
+    inspector.start();
+    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    rectSpy.mockClear();
+
+    window.dispatchEvent(new Event('scroll'));
+    inspector.clearHighlight();
+    vi.advanceTimersToNextFrame();
+
+    expect(rectSpy).not.toHaveBeenCalled();
+    expect(overlays()).toHaveLength(0);
+  });
+
+  it('reads all host bounds before mutating overlay DOM on highlight and refresh', () => {
+    const itemA = document.createElement('my-text');
+    const itemB = document.createElement('my-text');
+    const overlayCountsDuringReads: number[] = [];
+    vi.spyOn(itemA, 'getBoundingClientRect').mockImplementation(() => {
+      overlayCountsDuringReads.push(overlays().length);
+      return new DOMRect(0, 20, 100, 24);
+    });
+    vi.spyOn(itemB, 'getBoundingClientRect').mockImplementation(() => {
+      overlayCountsDuringReads.push(overlays().length);
+      return new DOMRect(0, 50, 100, 24);
+    });
+    document.body.append(host('s1', 'item', itemA), host('s1', 'item', itemB));
+
+    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+    expect(overlayCountsDuringReads).toEqual([0, 0]);
+    expect(overlays()).toHaveLength(2);
+
+    // On refresh, existing overlays remain untouched until after all host bounds are read.
+    overlayCountsDuringReads.length = 0;
+    inspector.refresh();
+    expect(overlayCountsDuringReads).toEqual([2, 2]);
+    expect(overlays()).toHaveLength(2);
   });
 });
