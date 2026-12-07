@@ -499,4 +499,19 @@ describe('ComponentInspector', () => {
     const label = overlays()[0].firstElementChild as HTMLElement;
     expect(label.style.top).toBe('0px');
   });
+
+  it('skips drawing an overlay for a zero-width display: inline host with no visible children', () => {
+    const inlineHost = document.createElement('a2ui-v09-row');
+    inlineHost.style.display = 'inline';
+    vi.spyOn(inlineHost, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 0, 18));
+    const hiddenChild = document.createElement('div');
+    hiddenChild.style.display = 'none';
+    vi.spyOn(hiddenChild, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 100, 40));
+    inlineHost.append(hiddenChild);
+    document.body.append(host('s1', 'empty', inlineHost));
+
+    inspector.highlight({surfaceId: 's1', componentId: 'empty', label: 'Row #empty'});
+
+    expect(overlays()).toHaveLength(0);
+  });
 });

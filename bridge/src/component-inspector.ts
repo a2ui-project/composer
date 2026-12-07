@@ -306,5 +306,5 @@ function boundsOf(element: Element): Rect | null {
         }
       : childRect;
   }
-  return union ?? (rect.width > 0 || rect.height > 0 ? rect : null);
+  return union;
 }
