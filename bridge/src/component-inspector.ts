@@ -135,6 +135,7 @@ export class ComponentInspector {
       this.overlayContainer.setAttribute(OVERLAY_ATTRIBUTE, '');
       this.overlayContainer.setAttribute('aria-hidden', 'true');
       Object.assign(this.overlayContainer.style, {
+        all: 'initial',
         position: 'fixed',
         top: '0',
         left: '0',
@@ -143,7 +144,7 @@ export class ComponentInspector {
         pointerEvents: 'none',
         zIndex: '2147483646',
       });
-      document.body.appendChild(this.overlayContainer);
+      (document.documentElement ?? document.body).appendChild(this.overlayContainer);
     }
     return this.overlayContainer;
   }
@@ -151,6 +152,7 @@ export class ComponentInspector {
   private createOverlay(rect: Rect, label: string | undefined, viewportWidth: number): HTMLElement {
     const overlay = document.createElement('div');
     Object.assign(overlay.style, {
+      all: 'initial',
       position: 'fixed',
       pointerEvents: 'none',
       boxSizing: 'border-box',
@@ -168,18 +170,25 @@ export class ComponentInspector {
       const fitsAbove = rect.top >= LABEL_TOP_CLEARANCE_PX;
       const alignRight = viewportWidth > 0 && rect.left > viewportWidth / 2;
       const edgeOffset = fitsAbove ? '-2px' : '0';
-      const insideTop =
-        rect.top < 0 && rect.bottom > LABEL_TOP_CLEARANCE_PX ? `${Math.ceil(-rect.top)}px` : '0';
+      const insideTop = rect.top < 0 && rect.bottom > 0 ? `${Math.ceil(-rect.top)}px` : '0';
       Object.assign(labelElement.style, {
+        all: 'initial',
+        direction: 'ltr',
+        pointerEvents: 'none',
+        boxSizing: 'border-box',
         position: 'absolute',
         ...(alignRight ? {right: edgeOffset} : {left: edgeOffset}),
         ...(fitsAbove
           ? {bottom: '100%', borderRadius: '2px 2px 0 0'}
           : {top: insideTop, borderRadius: alignRight ? '0 0 0 2px' : '0 0 2px 0'}),
+        maxWidth: 'calc(100vw - 8px)',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
         whiteSpace: 'nowrap',
         font: '500 11px/16px Roboto, sans-serif',
         color: '#ffffff',
         background: '#1a73e8',
+        border: '1px solid transparent',
         padding: '0 4px',
       });
       overlay.appendChild(labelElement);

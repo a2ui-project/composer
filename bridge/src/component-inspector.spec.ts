@@ -453,4 +453,50 @@ describe('ComponentInspector', () => {
     expect(overlayCountsDuringReads).toEqual([2, 2]);
     expect(overlays()).toHaveLength(2);
   });
+
+  it('mounts overlays on documentElement with isolated styles, truncation, and forced-colors border', () => {
+    const text = document.createElement('my-text');
+    vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 40, 120, 24));
+    document.body.append(host('s1', 'root', text));
+
+    inspector.highlight({surfaceId: 's1', componentId: 'root', label: 'Text #root'});
+
+    const container = document.querySelector<HTMLElement>('[data-a2ui-inspector-overlay]')!;
+    const [overlay] = overlays();
+    const label = overlay.firstElementChild as HTMLElement;
+    expect(container.parentElement).toBe(document.documentElement);
+    expect([container.style.all, overlay.style.all, label.style.all]).toEqual([
+      'initial',
+      'initial',
+      'initial',
+    ]);
+    expect(label.style.pointerEvents).toBe('none');
+    expect(label.style.direction).toBe('ltr');
+    expect(label.style.maxWidth).toBe('calc(100vw - 8px)');
+    expect(label.style.overflow).toBe('hidden');
+    expect(label.style.textOverflow).toBe('ellipsis');
+    expect(label.style.border).toBe('1px solid transparent');
+  });
+
+  it('pins the label to the viewport top when only a thin bottom slice of the host is visible', () => {
+    const scrolled = document.createElement('div');
+    vi.spyOn(scrolled, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, -120, 300, 128));
+    document.body.append(host('s1', 'sliver', scrolled));
+
+    inspector.highlight({surfaceId: 's1', componentId: 'sliver', label: 'Column #sliver'});
+
+    const label = overlays()[0].firstElementChild as HTMLElement;
+    expect(label.style.top).toBe('120px');
+  });
+
+  it('does not pin the label into view when the host is scrolled completely above the viewport', () => {
+    const offscreen = document.createElement('div');
+    vi.spyOn(offscreen, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, -120, 300, 100));
+    document.body.append(host('s1', 'offscreen', offscreen));
+
+    inspector.highlight({surfaceId: 's1', componentId: 'offscreen', label: 'Column #offscreen'});
+
+    const label = overlays()[0].firstElementChild as HTMLElement;
+    expect(label.style.top).toBe('0px');
+  });
 });
