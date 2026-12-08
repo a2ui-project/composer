@@ -4330,6 +4330,7 @@ describe('PreviewBridge Core API Runtime', () => {
     });
 
     it('clears the highlight overlay on RENDER_A2UI reset', () => {
+      vi.useFakeTimers();
       attachMockRenderer();
       dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
         surfaceId: 's1',
@@ -4337,6 +4338,7 @@ describe('PreviewBridge Core API Runtime', () => {
       });
 
       dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, null);
+      vi.runAllTimers();
 
       expect(overlays()).toHaveLength(0);
     });
