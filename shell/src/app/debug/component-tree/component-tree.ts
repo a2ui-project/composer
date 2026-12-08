@@ -161,6 +161,7 @@ export class ComponentTree {
     const entry = this.hovered() ?? this.activeFocused();
     if (!entry || entry.node.status !== 'ok') return null;
     const {surfaceId, node} = entry;
+    if (!surfaceId.trim() || !node.id.trim()) return null;
     return {
       surfaceId,
       componentId: node.id,

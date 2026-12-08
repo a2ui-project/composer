@@ -84,7 +84,7 @@ export class ComponentInspector {
    */
   highlight(payload: HighlightComponentPayload): void {
     const {surfaceId, componentId, label} = payload;
-    if (surfaceId == null || componentId == null) {
+    if (!surfaceId?.trim() || !componentId?.trim()) {
       this.clearHighlight();
       return;
     }

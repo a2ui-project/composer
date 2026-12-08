@@ -1061,5 +1061,60 @@ describe('ComponentTree', () => {
       fixture.detectChanges();
       expect(sendMessageSpy).not.toHaveBeenCalled();
     });
+
+    it.each<[string, Array<Record<string, unknown>>, string]>([
+      [
+        'blank component id',
+        [
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 's',
+              catalogId: 'primary-catalog',
+              components: [
+                {id: 'root', component: 'Column', children: [' ']},
+                {id: ' ', component: 'Text', text: 'Blank id'},
+              ],
+            },
+          },
+        ],
+        '#',
+      ],
+      [
+        'blank surface id',
+        [
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 's',
+              catalogId: 'primary-catalog',
+              components: [{id: 'root', component: 'Column'}],
+            },
+          },
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: ' ',
+              catalogId: 'primary-catalog',
+              components: [{id: 'orphan', component: 'Text', text: 'Blank surface'}],
+            },
+          },
+        ],
+        '#orphan',
+      ],
+    ])(
+      'clears the highlight instead of highlighting a node with a %s',
+      async (_caseName, messages, blankRowId) => {
+        activeDraft.set(formatJson(messages));
+        fixture.detectChanges();
+        await harness.focusRow('#root');
+        sendMessageSpy.mockClear();
+
+        await harness.hoverRow(blankRowId);
+
+        expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+        expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+      },
+    );
   });
 });

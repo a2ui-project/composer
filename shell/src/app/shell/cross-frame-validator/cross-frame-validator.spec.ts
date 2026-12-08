@@ -1427,12 +1427,42 @@ describe('CrossFrameValidator', () => {
       [
         'non-string surfaceId',
         {surfaceId: 123, componentId: 'root'},
-        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a string or null.',
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a non-empty string or null.',
+      ],
+      [
+        'empty surfaceId',
+        {surfaceId: '', componentId: 'root'},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a non-empty string or null.',
+      ],
+      [
+        'whitespace-only surfaceId',
+        {surfaceId: '   ', componentId: 'root'},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a non-empty string or null.',
       ],
       [
         'undefined componentId',
         {surfaceId: 's1', componentId: undefined},
-        'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a string or null.',
+        'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a non-empty string or null.',
+      ],
+      [
+        'empty componentId',
+        {surfaceId: 's1', componentId: ''},
+        'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a non-empty string or null.',
+      ],
+      [
+        'whitespace-only componentId',
+        {surfaceId: 's1', componentId: ' \t '},
+        'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a non-empty string or null.',
+      ],
+      [
+        'half-null componentId',
+        {surfaceId: 's1', componentId: null},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId and componentId must both be non-empty strings or both be null.',
+      ],
+      [
+        'half-null surfaceId',
+        {surfaceId: null, componentId: 'root'},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId and componentId must both be non-empty strings or both be null.',
       ],
       [
         'non-string label',

@@ -275,27 +275,32 @@ export class CrossFrameValidator {
           );
           return false;
         }
-        const highlightPayload = msgPayload as Partial<HighlightComponentPayload>;
-        if (highlightPayload.surfaceId !== null && typeof highlightPayload.surfaceId !== 'string') {
+        const {surfaceId, componentId, label} = msgPayload as Partial<HighlightComponentPayload>;
+        if (surfaceId !== null && (typeof surfaceId !== 'string' || !surfaceId.trim())) {
           recordError(
-            'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a string or null.',
+            'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a non-empty string or null.',
             errors,
             logger,
           );
           return false;
         }
-        if (
-          highlightPayload.componentId !== null &&
-          typeof highlightPayload.componentId !== 'string'
-        ) {
+        if (componentId !== null && (typeof componentId !== 'string' || !componentId.trim())) {
           recordError(
-            'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a string or null.',
+            'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a non-empty string or null.',
             errors,
             logger,
           );
           return false;
         }
-        if (highlightPayload.label !== undefined && typeof highlightPayload.label !== 'string') {
+        if ((surfaceId === null) !== (componentId === null)) {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId and componentId must both be non-empty strings or both be null.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        if (label !== undefined && typeof label !== 'string') {
           recordError(
             'Malformed payload for HIGHLIGHT_COMPONENT: label must be a string if present.',
             errors,

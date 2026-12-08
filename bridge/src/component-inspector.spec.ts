@@ -514,4 +514,26 @@ describe('ComponentInspector', () => {
 
     expect(overlays()).toHaveLength(0);
   });
+
+  it.each<[string, string]>([
+    ['', ''],
+    ['   ', 'root'],
+    ['s1', '   '],
+  ])(
+    'clears the active highlight and skips scroll refreshes for blank ids (%j, %j)',
+    (surfaceId, componentId) => {
+      const text = document.createElement('my-text');
+      vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 30, 40));
+      document.body.append(host('s1', 'root', text));
+      inspector.start();
+      inspector.highlight({surfaceId: 's1', componentId: 'root'});
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame');
+
+      inspector.highlight({surfaceId, componentId});
+      window.dispatchEvent(new Event('scroll'));
+
+      expect(overlays()).toHaveLength(0);
+      expect(rafSpy).not.toHaveBeenCalled();
+    },
+  );
 });
