@@ -15,7 +15,7 @@
  */
 
 export * from './bridge-message.js';
-export * from './component-inspector.js';
+export {COMPONENT_ID_ATTRIBUTE, SURFACE_ID_ATTRIBUTE} from './component-inspector.js';
 export {CONTENT_QUIET_MS, CONTENT_SETTLE_MAX_MS} from './content-settle.js';
 export * from './domain-origin-verification.js';
 export * from './instrumentation-overrides.js';
