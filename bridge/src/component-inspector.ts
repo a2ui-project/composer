@@ -155,7 +155,8 @@ export class ComponentInspector {
         width: '0',
         height: '0',
         pointerEvents: 'none',
-        zIndex: '2147483646',
+        // Below sandbox .error-overlay (9999) and #a2ui-blocking-overlay (999999).
+        zIndex: '9998',
       });
       (document.documentElement ?? document.body).appendChild(this.overlayContainer);
     }
