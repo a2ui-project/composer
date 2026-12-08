@@ -206,7 +206,7 @@ describe('ComponentInspector', () => {
   it('unions a display: inline host with a taller inline-block child', () => {
     const buttonHost = document.createElement('a2ui-v09-button');
     buttonHost.style.display = 'inline';
-    vi.spyOn(buttonHost, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 32, 100, 18));
+    vi.spyOn(buttonHost, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 32, 140, 18));
     const button = document.createElement('button');
     button.style.display = 'inline-block';
     vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 24, 100, 36));
@@ -218,7 +218,7 @@ describe('ComponentInspector', () => {
     expect(overlayRect(overlays()[0])).toEqual({
       left: '20px',
       top: '24px',
-      width: '100px',
+      width: '140px',
       height: '36px',
     });
   });
