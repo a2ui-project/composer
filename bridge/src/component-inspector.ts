@@ -170,6 +170,7 @@ export class ComponentInspector {
       pointerEvents: 'none',
       boxSizing: 'border-box',
       border: '2px solid #1a73e8',
+      boxShadow: '0 0 0 1px #ffffff, inset 0 0 0 1px #ffffff',
       background: 'rgba(26, 115, 232, 0.12)',
       borderRadius: '2px',
       left: `${rect.left}px`,
