@@ -16,7 +16,7 @@
 
 import {TestKey} from '@angular/cdk/testing';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
-import {signal, WritableSignal} from '@angular/core';
+import {DOCUMENT, signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {type HighlightComponentPayload, PreviewBridgeMessageType} from 'a2ui-bridge';
@@ -1165,6 +1165,87 @@ describe('ComponentTree', () => {
       await harness.blurRow('#open');
 
       expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('dismisses hover and focus highlights on document Escape without moving focus', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      await harness.focusRow('#open');
+      await harness.hoverRow('#body');
+      sendMessageSpy.mockClear();
+
+      const escapeEvent = new KeyboardEvent('keydown', {key: 'Escape', cancelable: true});
+      doc.dispatchEvent(escapeEvent);
+      fixture.detectChanges();
+
+      expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+      expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+      expect(await harness.getFocusedRowId()).toBe('#open');
+      expect(escapeEvent.defaultPrevented).toBe(false);
+    });
+
+    it('ignores non-Escape document keydown events while a highlight is active', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      await harness.hoverRow('#open');
+      sendMessageSpy.mockClear();
+
+      doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+      fixture.detectChanges();
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    const keydownListeners = (spy: {mock: {calls: ReadonlyArray<readonly unknown[]>}}) =>
+      spy.mock.calls.filter(([type]) => type === 'keydown').map(([, listener]) => listener);
+
+    it('keeps a single document keydown listener across highlight moves', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      const addSpy = vi.spyOn(doc, 'addEventListener');
+      const removeSpy = vi.spyOn(doc, 'removeEventListener');
+
+      await harness.hoverRow('#open');
+      await harness.hoverRow('#body');
+      await harness.focusRow('#modal');
+
+      expect(keydownListeners(addSpy)).toHaveLength(1);
+      expect(removeSpy.mock.calls.some(([type]) => type === 'keydown')).toBe(false);
+    });
+
+    it('removes the document keydown listener when cleared on Escape', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      const addSpy = vi.spyOn(doc, 'addEventListener');
+      const removeSpy = vi.spyOn(doc, 'removeEventListener');
+      await harness.hoverRow('#open');
+      const [registeredListener] = keydownListeners(addSpy);
+
+      doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+      fixture.detectChanges();
+
+      expect(registeredListener).toBeDefined();
+      expect(keydownListeners(removeSpy)).toEqual([registeredListener]);
+    });
+
+    it('removes the document keydown listener when destroyed while highlighted', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      const addSpy = vi.spyOn(doc, 'addEventListener');
+      const removeSpy = vi.spyOn(doc, 'removeEventListener');
+      await harness.hoverRow('#open');
+      const [registeredListener] = keydownListeners(addSpy);
+
+      fixture.destroy();
+
+      expect(registeredListener).toBeDefined();
+      expect(keydownListeners(removeSpy)).toEqual([registeredListener]);
+    });
+
+    it('does not attach a document keydown listener when highlightSession is null', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      highlightSession.set(null);
+      fixture.detectChanges();
+      const addSpy = vi.spyOn(doc, 'addEventListener');
+
+      await harness.hoverRow('#open');
+
+      expect(addSpy.mock.calls.some(([type]) => type === 'keydown')).toBe(false);
     });
   });
 });

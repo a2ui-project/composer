@@ -16,6 +16,7 @@
 
 import {
   Component,
+  DOCUMENT,
   DestroyRef,
   computed,
   effect,
@@ -93,6 +94,7 @@ export class ComponentTree {
   private readonly stateSync = inject(StateSync);
   private readonly catalogManagement = inject(CatalogManagement);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly document = inject(DOCUMENT);
   private readonly parsedDraft = computed<JsonParseResult<unknown[]>>(() => {
     const draft = this.stateSync.activeDraft();
     return draft.trim() ? tryParseJsonArray(draft) : {success: true, data: []};
@@ -169,9 +171,24 @@ export class ComponentTree {
     };
   });
 
+  private readonly hasHighlight = computed(
+    () => this.hostCommunication.highlightSession() !== null && this.highlightedPayload() !== null,
+  );
+
   private lastSentHighlight: {session: number; key: string} | null = null;
 
   constructor() {
+    effect(onCleanup => {
+      if (!this.hasHighlight()) return;
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          this.clearHighlight();
+        }
+      };
+      this.document.addEventListener('keydown', onKeyDown);
+      onCleanup(() => this.document.removeEventListener('keydown', onKeyDown));
+    });
+
     effect(() => {
       const session = this.hostCommunication.highlightSession();
       if (session === null) {
