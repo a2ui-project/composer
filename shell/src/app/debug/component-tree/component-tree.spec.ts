@@ -1116,5 +1116,55 @@ describe('ComponentTree', () => {
         expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
       },
     );
+
+    it.each<[string, string]>([
+      [
+        'component is removed from activeDraft',
+        surfaceDraft([{id: 'root', component: 'Column', children: []}]),
+      ],
+      [
+        'surface is removed from activeDraft',
+        formatJson([
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 'other',
+              catalogId: 'primary-catalog',
+              components: [{id: 'root', component: 'Column'}],
+            },
+          },
+        ]),
+      ],
+    ])('clears the highlight when a highlighted %s', async (_caseName, updatedDraft) => {
+      await harness.focusRow('#open');
+      await harness.hoverRow('#body');
+      sendMessageSpy.mockClear();
+
+      activeDraft.set(updatedDraft);
+      fixture.detectChanges();
+
+      expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+      expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+    });
+
+    it('ignores a stale mouseleave from an earlier row after hovering another row', async () => {
+      await harness.hoverRow('#open');
+      await harness.hoverRow('#body');
+      sendMessageSpy.mockClear();
+
+      await harness.unhoverRow('#open');
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('ignores a stale blur from an earlier row after focusing another row', async () => {
+      await harness.focusRow('#open');
+      await harness.focusRow('#body');
+      sendMessageSpy.mockClear();
+
+      await harness.blurRow('#open');
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
   });
 });

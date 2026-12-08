@@ -536,4 +536,50 @@ describe('ComponentInspector', () => {
       expect(rafSpy).not.toHaveBeenCalled();
     },
   );
+
+  it('repositions overlays when a nested light-DOM container scrolls', () => {
+    vi.useFakeTimers();
+    const scroller = document.createElement('div');
+    const text = document.createElement('my-text');
+    let currentRect = new DOMRect(10, 40, 30, 20);
+    vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
+    scroller.append(host('s1', 'root', text));
+    document.body.append(scroller);
+    inspector.start();
+    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    const initialTop = overlays()[0].style.top;
+
+    currentRect = new DOMRect(10, 15, 30, 20);
+    // Element scroll events do not bubble, so window capture-phase registration is required.
+    scroller.dispatchEvent(new Event('scroll', {bubbles: false}));
+    vi.advanceTimersToNextFrame();
+
+    expect(initialTop).toBe('40px');
+    expect(overlays()[0].style.top).toBe('15px');
+  });
+
+  it('stops repositioning overlays on scroll and resize after stop', () => {
+    vi.useFakeTimers();
+    const scroller = document.createElement('div');
+    const text = document.createElement('my-text');
+    let currentRect = new DOMRect(10, 40, 30, 20);
+    vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
+    scroller.append(host('s1', 'root', text));
+    document.body.append(scroller);
+    inspector.start();
+    inspector.stop();
+    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+
+    currentRect = new DOMRect(25, 15, 50, 20);
+    scroller.dispatchEvent(new Event('scroll', {bubbles: false}));
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersToNextFrame();
+
+    expect(overlayRect(overlays()[0])).toEqual({
+      left: '10px',
+      top: '40px',
+      width: '30px',
+      height: '20px',
+    });
+  });
 });

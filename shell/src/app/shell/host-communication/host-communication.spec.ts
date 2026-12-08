@@ -2923,6 +2923,22 @@ describe('HostCommunication', () => {
       expect(service.highlightSession()).toBeNull();
     });
 
+    it('clears highlightSession when a legacy RENDERER_READY arrives on the same frame without re-registering', () => {
+      const {iframe, contentWindow} = createMockIframe();
+      service.registerIframe(iframe);
+      dispatchReady(contentWindow, true);
+      vi.mocked(contentWindow.postMessage).mockClear();
+      const sessionBeforeDowngrade = service.highlightSession();
+
+      dispatchReady(contentWindow);
+      const sentAfterDowngrade = service.sendMessage(HIGHLIGHT_ROOT);
+
+      expect(sessionBeforeDowngrade).toEqual(expect.any(Number));
+      expect(service.highlightSession()).toBeNull();
+      expect(sentAfterDowngrade).toBe(false);
+      expect(contentWindow.postMessage).not.toHaveBeenCalledWith(HIGHLIGHT_ROOT, RENDERER_ORIGIN);
+    });
+
     it('does not claim highlightSession or untargeted highlights for a KEEP frame registered before any REPLACE frame', () => {
       const keepFrame = createMockIframe();
       service.registerIframe(keepFrame.iframe, DefaultTarget.KEEP);
