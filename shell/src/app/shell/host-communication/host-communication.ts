@@ -163,9 +163,10 @@ export class HostCommunication implements OnDestroy {
   readonly isRendererReady = this.isRendererReadySignal.asReadonly();
 
   /**
-   * Monotonic session id of the default preview frame's active
-   * `HIGHLIGHT_COMPONENT`-capable `RENDERER_READY` handshake, or `null` when
-   * the default frame is not ready or did not advertise `supportsHighlight`.
+   * Monotonic session id of the primary (`DefaultTarget.REPLACE`) preview
+   * frame's active `HIGHLIGHT_COMPONENT`-capable `RENDERER_READY` handshake,
+   * or `null` when no explicit primary frame is ready or it did not advertise
+   * `supportsHighlight`. Never falls back to `DefaultTarget.KEEP` frames.
    */
   readonly highlightSession = this.highlightSessionSignal.asReadonly();
 
@@ -683,7 +684,9 @@ export class HostCommunication implements OnDestroy {
   }
 
   private updateDefaultHighlightSession(): void {
-    const defaultWindow = this.resolveTargetWindow(undefined);
+    const defaultWindow = this.hasExplicitDefaultTarget
+      ? this.resolveTargetWindow(undefined)
+      : null;
     const session =
       defaultWindow !== null ? (this.highlightCapableWindows.get(defaultWindow) ?? null) : null;
     this.highlightSessionSignal.set(session);
@@ -886,12 +889,12 @@ export class HostCommunication implements OnDestroy {
       this.highlightCapableWindows.clear();
     }
     this.isRendererReadySignal.set(this.readyWindows.size > 0);
-    this.updateDefaultHighlightSession();
     if (wasDefaultTarget) {
       this.hasExplicitDefaultTarget = false;
-      if (this.isTargetReady(undefined)) {
-        this.flushOutboundMessages();
-      }
+    }
+    this.updateDefaultHighlightSession();
+    if (wasDefaultTarget && this.isTargetReady(undefined)) {
+      this.flushOutboundMessages();
     }
     // Last, so that subscribers observe the registry in its final state.
     if (targetWindow && wasRegistered && !this.isRegisteredWindow(targetWindow)) {
@@ -916,9 +919,14 @@ export class HostCommunication implements OnDestroy {
 
     const targetWindow = this.resolveTargetWindow(target);
     if (message.type === PreviewBridgeMessageType.HIGHLIGHT_COMPONENT) {
-      // Ephemeral highlight updates are never queued and only go to frames that
+      // Ephemeral highlight updates are never queued, never fall back to
+      // DefaultTarget.KEEP frames when untargeted, and only go to frames that
       // completed RENDERER_READY with supportsHighlight (a subset of readyWindows).
-      if (!targetWindow || !this.highlightCapableWindows.has(targetWindow)) {
+      if (
+        (!target && !this.hasExplicitDefaultTarget) ||
+        !targetWindow ||
+        !this.highlightCapableWindows.has(targetWindow)
+      ) {
         return false;
       }
     } else if (!untracked(() => this.isTargetReady(target))) {

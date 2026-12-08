@@ -2856,6 +2856,10 @@ describe('HostCommunication', () => {
 
   describe('highlightSession capability tracking', () => {
     const RENDERER_ORIGIN = 'http://localhost:3000';
+    const HIGHLIGHT_ROOT = {
+      type: PreviewBridgeMessageType.HIGHLIGHT_COMPONENT,
+      payload: {surfaceId: 's1', componentId: 'root'},
+    };
 
     function createMockIframe() {
       const contentWindow = {postMessage: vi.fn()} as unknown as Window;
@@ -2919,27 +2923,74 @@ describe('HostCommunication', () => {
       expect(service.highlightSession()).toBeNull();
     });
 
-    it('tracks highlightSession for the default target independently of KEEP frames', () => {
+    it('does not claim highlightSession or untargeted highlights for a KEEP frame registered before any REPLACE frame', () => {
+      const keepFrame = createMockIframe();
+      service.registerIframe(keepFrame.iframe, DefaultTarget.KEEP);
+      dispatchReady(keepFrame.contentWindow, true);
+      vi.mocked(keepFrame.contentWindow.postMessage).mockClear();
+
+      const sent = service.sendMessage(HIGHLIGHT_ROOT);
+
+      expect(service.highlightSession()).toBeNull();
+      expect(sent).toBe(false);
+      expect(keepFrame.contentWindow.postMessage).not.toHaveBeenCalled();
+    });
+
+    it('routes untargeted HIGHLIGHT_COMPONENT only to the ready REPLACE frame when KEEP frames are also ready', () => {
       const defaultFrame = createMockIframe();
       const keepFrame = createMockIframe();
-
       service.registerIframe(defaultFrame.iframe, DefaultTarget.REPLACE);
       service.registerIframe(keepFrame.iframe, DefaultTarget.KEEP);
-
       dispatchReady(keepFrame.contentWindow, true);
-      expect(service.highlightSession()).toBeNull();
-
+      const sessionBeforeDefaultReady = service.highlightSession();
       dispatchReady(defaultFrame.contentWindow, true);
-      const defaultSession = service.highlightSession();
-      expect(defaultSession).toEqual(expect.any(Number));
+      vi.mocked(defaultFrame.contentWindow.postMessage).mockClear();
+      vi.mocked(keepFrame.contentWindow.postMessage).mockClear();
 
-      // Falling back to another highlight-capable KEEP frame switches to its distinct session id.
-      service.unregisterIframe(defaultFrame.iframe);
+      const sent = service.sendMessage(HIGHLIGHT_ROOT);
+
+      expect(sessionBeforeDefaultReady).toBeNull();
       expect(service.highlightSession()).toEqual(expect.any(Number));
-      expect(service.highlightSession()).not.toBe(defaultSession);
+      expect(sent).toBe(true);
+      expect(defaultFrame.contentWindow.postMessage).toHaveBeenCalledWith(
+        HIGHLIGHT_ROOT,
+        RENDERER_ORIGIN,
+      );
+      expect(keepFrame.contentWindow.postMessage).not.toHaveBeenCalled();
+    });
 
-      service.unregisterIframe(keepFrame.iframe);
+    it('clears highlightSession instead of falling back to a ready KEEP frame when the REPLACE frame unregisters', () => {
+      const defaultFrame = createMockIframe();
+      const keepFrame = createMockIframe();
+      service.registerIframe(defaultFrame.iframe, DefaultTarget.REPLACE);
+      service.registerIframe(keepFrame.iframe, DefaultTarget.KEEP);
+      dispatchReady(defaultFrame.contentWindow, true);
+      dispatchReady(keepFrame.contentWindow, true);
+      vi.mocked(keepFrame.contentWindow.postMessage).mockClear();
+      const sessionBeforeUnregister = service.highlightSession();
+
+      service.unregisterIframe(defaultFrame.iframe);
+      const sentAfterUnregister = service.sendMessage(HIGHLIGHT_ROOT);
+
+      expect(sessionBeforeUnregister).toEqual(expect.any(Number));
       expect(service.highlightSession()).toBeNull();
+      expect(sentAfterUnregister).toBe(false);
+      expect(keepFrame.contentWindow.postMessage).not.toHaveBeenCalled();
+    });
+
+    it('posts explicitly targeted HIGHLIGHT_COMPONENT to a highlight-capable KEEP frame without a REPLACE frame', () => {
+      const keepFrame = createMockIframe();
+      service.registerIframe(keepFrame.iframe, DefaultTarget.KEEP);
+      dispatchReady(keepFrame.contentWindow, true);
+      vi.mocked(keepFrame.contentWindow.postMessage).mockClear();
+
+      const sent = service.sendMessage(HIGHLIGHT_ROOT, keepFrame.iframe);
+
+      expect(sent).toBe(true);
+      expect(keepFrame.contentWindow.postMessage).toHaveBeenCalledWith(
+        HIGHLIGHT_ROOT,
+        RENDERER_ORIGIN,
+      );
     });
 
     it('never queues or posts HIGHLIGHT_COMPONENT to an incompatible fallback frame after detach', () => {
