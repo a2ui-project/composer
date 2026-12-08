@@ -170,16 +170,21 @@ test.describe('Component Tree Panel', () => {
     await expect(overlays.first()).toBeVisible();
     await expect(overlays.first()).toContainText('Button #book_button');
 
-    const [buttonBox, overlayBox] = await Promise.all([
-      searchButton.boundingBox(),
-      overlays.first().boundingBox(),
-    ]);
-    expect(buttonBox).not.toBeNull();
-    expect(overlayBox).not.toBeNull();
-    expect(Math.abs(overlayBox!.x - buttonBox!.x)).toBeLessThanOrEqual(4);
-    expect(Math.abs(overlayBox!.y - buttonBox!.y)).toBeLessThanOrEqual(4);
-    expect(Math.abs(overlayBox!.width - buttonBox!.width)).toBeLessThanOrEqual(4);
-    expect(Math.abs(overlayBox!.height - buttonBox!.height)).toBeLessThanOrEqual(4);
+    await expect
+      .poll(async () => {
+        const [buttonBox, overlayBox] = await Promise.all([
+          searchButton.boundingBox(),
+          overlays.first().boundingBox(),
+        ]);
+        if (!buttonBox || !overlayBox) return Number.POSITIVE_INFINITY;
+        return Math.max(
+          Math.abs(overlayBox.x - buttonBox.x),
+          Math.abs(overlayBox.y - buttonBox.y),
+          Math.abs(overlayBox.width - buttonBox.width),
+          Math.abs(overlayBox.height - buttonBox.height),
+        );
+      })
+      .toBeLessThanOrEqual(4);
 
     await page.getByRole('tab', {name: 'Component Tree'}).hover();
     await expect(overlays).toHaveCount(0);
