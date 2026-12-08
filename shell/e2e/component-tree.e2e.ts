@@ -18,33 +18,20 @@ import {type Page} from '@playwright/test';
 import {expect, test} from './fixtures';
 import {previewFrame} from '../src/app/preview/testing/preview-frame-locators';
 import {RENDERER_URLS} from '../src/app/preview/testing/renderer-urls';
-import {ComposerPanelId} from '../src/app/shell/composer-workspace/composer-panel-id';
 import {getMonacoContent, resetStorageOnce} from './helpers';
 
-async function dockPanelRight(page: Page, panelId: ComposerPanelId): Promise<boolean> {
-  return page.evaluate(id => {
-    const host = document.querySelector('a2ui-composer-workspace');
-    if (!host) return false;
-    const workspace = (
-      window as unknown as {
-        ng?: {
-          getComponent: (el: Element) => {
-            composerDockview?: {
-              api: {
-                getGroupPanel: (panelId: string) => {
-                  api: {group: unknown; moveTo: (opts: unknown) => void};
-                };
-              };
-            };
-          };
-        };
-      }
-    ).ng?.getComponent(host);
-    const panel = workspace?.composerDockview?.api?.getGroupPanel(id);
-    if (!panel) return false;
-    panel.api.moveTo({group: panel.api.group, position: 'right'});
-    return true;
-  }, panelId);
+async function dockComponentTreeRight(page: Page): Promise<void> {
+  const tab = page.getByRole('tab', {name: 'Component Tree'});
+  await tab.click();
+  const panel = page.locator('a2ui-composer-component-tree');
+  await expect(panel).toBeVisible();
+  const box = await panel.boundingBox();
+  if (!box) {
+    throw new Error('Could not measure Component Tree panel');
+  }
+  await tab.dragTo(panel, {
+    targetPosition: {x: Math.round(box.width * 0.9), y: Math.round(box.height * 0.5)},
+  });
 }
 
 test.beforeEach(async ({page}) => {
@@ -164,7 +151,7 @@ test.describe('Component Tree Panel', () => {
     await expect(searchButton).toBeVisible();
 
     // Dock Component Tree beside Rendered A2UI Preview so both panels stay visible together.
-    expect(await dockPanelRight(page, ComposerPanelId.ComponentTree)).toBe(true);
+    await dockComponentTreeRight(page);
     await expect(searchButton).toBeVisible();
 
     // TODO: Remove this fallback once renderer hosts stamp data-a2ui-surface-id
