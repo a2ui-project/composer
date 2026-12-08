@@ -52,6 +52,8 @@ export declare interface MessageEnvelope {
   renderId?: string;
   /** Capability flag announced on RENDERER_READY when PreviewBridge echoes renderId */
   supportsRenderId?: boolean;
+  /** Capability flag announced on RENDERER_READY when PreviewBridge accepts HIGHLIGHT_COMPONENT */
+  supportsHighlight?: boolean;
   /** Fully resolved origin URI string of the dispatching sender */
   origin: string;
   /** Epoch millisecond timestamp recording when the message was received */
@@ -399,6 +401,7 @@ export class HostCommunication implements OnDestroy {
         payload: data.payload,
         ...(typeof data.renderId === 'string' && data.renderId ? {renderId: data.renderId} : {}),
         ...(data.supportsRenderId === true ? {supportsRenderId: true} : {}),
+        ...(data.supportsHighlight === true ? {supportsHighlight: true} : {}),
         origin: event.origin,
         timestamp: Date.now(),
         sourceWindow: (event.source as Window) ?? null,
@@ -414,7 +417,7 @@ export class HostCommunication implements OnDestroy {
       }
       const sourceWindow = envelope.sourceWindow ?? null;
       if (type === PreviewBridgeMessageType.RENDERER_READY && sourceWindow) {
-        if (data.supportsHighlight === true) {
+        if (envelope.supportsHighlight) {
           this.highlightCapableWindows.set(sourceWindow, this.nextHighlightSessionId++);
         } else {
           this.highlightCapableWindows.delete(sourceWindow);

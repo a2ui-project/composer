@@ -2969,5 +2969,23 @@ describe('HostCommunication', () => {
 
       expect(legacyKeepFrame.contentWindow.postMessage).not.toHaveBeenCalled();
     });
+
+    it('propagates supportsHighlight on MessageEnvelope only when true', () => {
+      const {iframe, contentWindow} = createMockIframe();
+      const emitted: MessageEnvelope[] = [];
+      service.registerIframe(iframe);
+      service.messageStream$.subscribe(envelope => emitted.push(envelope));
+
+      dispatchReady(contentWindow);
+      dispatchReady(contentWindow, false);
+      dispatchReady(contentWindow, true);
+
+      expect(emitted.map(envelope => envelope.supportsHighlight)).toEqual([
+        undefined,
+        undefined,
+        true,
+      ]);
+      expect(service.getEnvelopeHistory().at(-1)?.supportsHighlight).toBe(true);
+    });
   });
 });
