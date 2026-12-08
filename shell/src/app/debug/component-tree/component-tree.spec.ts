@@ -1046,5 +1046,20 @@ describe('ComponentTree', () => {
 
       expect(sendMessageSpy).not.toHaveBeenCalled();
     });
+
+    it('clears active hover and focus highlights on clearHighlight and does not re-send on session bump', async () => {
+      await harness.focusRow('#open');
+      await harness.hoverRow('#body');
+      sendMessageSpy.mockClear();
+
+      fixture.componentInstance.clearHighlight();
+      fixture.detectChanges();
+      expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+
+      sendMessageSpy.mockClear();
+      highlightSession.set(2);
+      fixture.detectChanges();
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
   });
 });

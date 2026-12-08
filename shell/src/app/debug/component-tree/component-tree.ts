@@ -186,7 +186,7 @@ export class ComponentTree {
         : null;
       if (nextKey === (this.lastSentHighlight?.key ?? null)) return;
       const sent = untracked(() => this.sendHighlight(payload));
-      if (sent !== false || nextKey === null) {
+      if (sent || nextKey === null) {
         this.lastSentHighlight = nextKey ? {session, key: nextKey} : null;
       }
     });
@@ -283,6 +283,12 @@ export class ComponentTree {
     if (current?.surfaceId === surfaceId && current.node.key === node.key) {
       this.activeFocused.set(null);
     }
+  }
+
+  /** Clears any active hover or focus preview highlight. */
+  clearHighlight(): void {
+    this.hovered.set(null);
+    this.activeFocused.set(null);
   }
 
   selectNode(surfaceId: string, node: ComponentTreeNode, event?: Event): void {
