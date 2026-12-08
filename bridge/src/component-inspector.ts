@@ -116,6 +116,19 @@ export class ComponentInspector {
     if (this.lastHighlight) this.highlight(this.lastHighlight);
   }
 
+  /** Coalesces overlay refreshes onto the next animation frame. */
+  scheduleRefresh(): void {
+    if (!this.lastHighlight || this.pendingRefreshFrame !== undefined) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      this.refresh();
+      return;
+    }
+    this.pendingRefreshFrame = requestAnimationFrame(() => {
+      this.pendingRefreshFrame = undefined;
+      this.refresh();
+    });
+  }
+
   /** Removes any rendered overlay elements without clearing the active highlight target. */
   clearOverlays(): void {
     this.cancelScheduledRefresh();
@@ -194,18 +207,6 @@ export class ComponentInspector {
       overlay.appendChild(labelElement);
     }
     return overlay;
-  }
-
-  private scheduleRefresh(): void {
-    if (!this.lastHighlight || this.pendingRefreshFrame !== undefined) return;
-    if (typeof requestAnimationFrame !== 'function') {
-      this.refresh();
-      return;
-    }
-    this.pendingRefreshFrame = requestAnimationFrame(() => {
-      this.pendingRefreshFrame = undefined;
-      this.refresh();
-    });
   }
 
   private cancelScheduledRefresh(): void {

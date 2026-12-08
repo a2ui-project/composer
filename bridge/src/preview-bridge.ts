@@ -334,7 +334,7 @@ export class PreviewBridge {
       this.settleWhenMeasurable = false;
       this.settleMeasurableContent();
     }
-    this.componentInspector.refresh();
+    this.componentInspector.scheduleRefresh();
     this.queueSurfaceResize(
       this.contentReady === undefined
         ? dimensions
@@ -478,7 +478,7 @@ export class PreviewBridge {
       const shouldForce = this.forceNextSurfaceResize;
       this.forceNextSurfaceResize = false;
       this.dispatchSurfaceResize(shouldForce);
-      this.componentInspector.refresh();
+      this.componentInspector.scheduleRefresh();
     }, 0);
   }
 
