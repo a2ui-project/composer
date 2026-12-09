@@ -17,7 +17,7 @@
 import {Injectable} from '@angular/core';
 import {DraftProtocolStrategy} from './draft-protocol-strategy';
 import {CAR_BOOKING, BASIC_CATALOG_ID_V0_9} from './initial-draft';
-import {stripPrototypePollutionKeys} from '../../shell/cross-frame-validator/wire-version-validator';
+import {stripPrototypePollutionKeys} from 'a2ui-bridge';
 import {tryParseJsonArray, formatJson} from '../../utils/json';
 
 const REGISTER_MOCK_RULES = 'registerMockRules';

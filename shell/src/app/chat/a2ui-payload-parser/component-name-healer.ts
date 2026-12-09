@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {stripPrototypePollutionKeys} from '../../shell/cross-frame-validator/wire-version-validator';
+import {stripPrototypePollutionKeys} from 'a2ui-bridge';
 import type {CatalogComponentSchema} from '../../storage/models/catalog-storage.model';
 
 /**

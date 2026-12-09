@@ -16,7 +16,7 @@
 
 import {describe, it, expect, vi, beforeEach, afterEach, type Mock} from 'vitest';
 import {V10WireValidator} from './v1-0-wire-validator';
-import {hasPrototypePollution} from './wire-version-validator';
+import {hasPrototypePollution} from 'a2ui-bridge';
 
 describe('V10WireValidator', () => {
   let validator: V10WireValidator;

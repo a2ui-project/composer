@@ -25,10 +25,10 @@
  */
 
 import type {DataBinding, DataContext, FunctionCall} from '@a2ui/web_core/v0_9';
+import {isPrototypePollutionKey} from '../prototype-pollution.js';
 import {
   type DynamicValueContext,
   type DynamicValueStrategy,
-  isPrototypePollutionKey,
   resolveDynamicTree,
 } from './dynamic-value-strategy.js';
 

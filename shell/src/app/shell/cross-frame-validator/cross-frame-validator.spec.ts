@@ -16,8 +16,7 @@
 
 import {describe, it, expect, vi, beforeEach, afterEach, type Mock} from 'vitest';
 import {CrossFrameValidator, isCatalogHandshakeErrorPayload} from './cross-frame-validator';
-import {stripPrototypePollutionKeys} from './wire-version-validator';
-import {PreviewBridgeMessageType, ThemePreference} from 'a2ui-bridge';
+import {PreviewBridgeMessageType, ThemePreference, stripPrototypePollutionKeys} from 'a2ui-bridge';
 
 describe('CrossFrameValidator', () => {
   let mockLogger: {

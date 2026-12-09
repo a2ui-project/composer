@@ -16,17 +16,14 @@
 
 import {
   A2UI_UPDATE_KEYS,
+  hasPrototypePollution,
   type BaseSurfaceDetails,
   type CreateSurfaceDetails,
   type UpdateComponentsDetails,
   type UpdateDataModelDetails,
 } from 'a2ui-bridge';
 import type {TaggedLogger} from '../../debug/error-logger.service';
-import {
-  hasPrototypePollution,
-  recordError,
-  type A2uiWireVersionValidator,
-} from './wire-version-validator';
+import {recordError, type A2uiWireVersionValidator} from './wire-version-validator';
 
 /**
  * Valid action payload structure for v0.9 SEND_TO_SERVER messages.

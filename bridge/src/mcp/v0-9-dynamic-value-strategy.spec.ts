@@ -22,11 +22,8 @@ import {
   isFunctionCall,
   resolveDynamicValueDeep,
 } from './v0-9-dynamic-value-strategy.js';
-import {
-  hasPrototypePollution,
-  MAX_RESOLUTION_DEPTH,
-  type DynamicValueContext,
-} from './dynamic-value-strategy.js';
+import {hasPrototypePollution} from '../prototype-pollution.js';
+import {MAX_RESOLUTION_DEPTH, type DynamicValueContext} from './dynamic-value-strategy.js';
 
 describe('V09DynamicValueStrategy', () => {
   const strategy = new V09DynamicValueStrategy();

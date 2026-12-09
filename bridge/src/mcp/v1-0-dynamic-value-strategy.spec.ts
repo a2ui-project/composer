@@ -18,11 +18,8 @@ import {describe, it, expect, vi} from 'vitest';
 import {DataContext, DataModel, Catalog, createFunctionImplementation} from '@a2ui/web_core/v1_0';
 import {z} from 'zod/v3';
 import {V10DynamicValueStrategy, v10DynamicValueStrategy} from './v1-0-dynamic-value-strategy.js';
-import {
-  hasPrototypePollution,
-  MAX_RESOLUTION_DEPTH,
-  type DynamicValueContext,
-} from './dynamic-value-strategy.js';
+import {hasPrototypePollution} from '../prototype-pollution.js';
+import {MAX_RESOLUTION_DEPTH, type DynamicValueContext} from './dynamic-value-strategy.js';
 
 describe('V10DynamicValueStrategy', () => {
   const strategy = new V10DynamicValueStrategy();

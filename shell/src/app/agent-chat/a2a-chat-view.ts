@@ -34,7 +34,7 @@ import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {MatIconModule} from '@angular/material/icon';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {MatTooltipModule} from '@angular/material/tooltip';
-import {isV10RpcEnvelopeItem, RenderA2uiItem} from 'a2ui-bridge';
+import {hasPrototypePollution, isV10RpcEnvelopeItem, RenderA2uiItem} from 'a2ui-bridge';
 
 import {A2A_TRANSPORT} from '../chat/a2a/a2a-transport.token';
 import {A2aMessage, AgentCard, TaskStatusUpdateEvent} from '../chat/a2a/a2a-types';
@@ -48,7 +48,6 @@ import {DefaultTarget, HostCommunication} from '../shell/host-communication/host
 import {V09A2aStrategy} from './protocol/v0-9-a2a-strategy';
 import {V10A2aStrategy} from './protocol/v1-0-a2a-strategy';
 import {CrossFrameValidator} from '../shell/cross-frame-validator/cross-frame-validator';
-import {hasPrototypePollution} from '../shell/cross-frame-validator/wire-version-validator';
 import {CatalogManagement} from '../storage/catalog-management/catalog-management';
 import {Catalog} from '../storage/models/catalog-storage.model';
 import {asRecord} from '../utils/json';

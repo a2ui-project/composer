@@ -15,9 +15,7 @@
  */
 
 import {isV1ProtocolVersion} from '../protocol/bridge-protocol-strategy.js';
-import {hasPrototypePollution, isPrototypePollutionKey} from '../prototype-pollution.js';
-
-export {hasPrototypePollution, isPrototypePollutionKey};
+import {isPrototypePollutionKey} from '../prototype-pollution.js';
 
 /** Maximum recursion depth when resolving nested dynamic values to prevent infinite loops. */
 export const MAX_RESOLUTION_DEPTH = 100;
