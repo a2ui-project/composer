@@ -1010,15 +1010,18 @@ describe('ComponentTree', () => {
       );
     });
 
-    it('skips the destroy-time clear if highlight support was lost before change detection ran', async () => {
-      await harness.hoverRow('#open');
-      sendMessageSpy.mockClear();
+    it.each<number | null>([null, 2])(
+      'skips the destroy-time clear if highlightSession changes to %s before change detection runs',
+      async nextSession => {
+        await harness.hoverRow('#open');
+        sendMessageSpy.mockClear();
 
-      highlightSession.set(null);
-      fixture.destroy();
+        highlightSession.set(nextSession);
+        fixture.destroy();
 
-      expect(sendMessageSpy).not.toHaveBeenCalled();
-    });
+        expect(sendMessageSpy).not.toHaveBeenCalled();
+      },
+    );
 
     it('re-sends an active highlight across a synchronous swap between highlight-capable sessions without sending an empty clear', async () => {
       highlightSession.set(2);
