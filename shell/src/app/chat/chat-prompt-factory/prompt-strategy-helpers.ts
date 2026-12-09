@@ -94,8 +94,13 @@ export function escapeXmlClosingTag(
   tagName: 'mcp_tools' | 'custom_instructions',
   encoding: 'html' | 'json' = 'html',
 ): string {
-  const pattern = new RegExp(`<(\\/${tagName}(?:\\s[^>]*|\\/)?)>`, 'gi');
-  return text.replace(pattern, encoding === 'json' ? '\\u003c$1>' : '&lt;$1&gt;');
+  const fullTagPattern = new RegExp(`<(\\/${tagName}(?:\\s[^<>]*|\\/)?)>`, 'gi');
+  const escapedFullTags = text.replace(
+    fullTagPattern,
+    encoding === 'json' ? '\\u003c$1\\u003e' : '&lt;$1&gt;',
+  );
+  const openOnlyPattern = new RegExp(`<(\\/${tagName})(?=[\\s/>])`, 'gi');
+  return escapedFullTags.replace(openOnlyPattern, encoding === 'json' ? '\\u003c$1' : '&lt;$1');
 }
 
 /**

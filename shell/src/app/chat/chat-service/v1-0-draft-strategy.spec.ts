@@ -277,8 +277,9 @@ describe('V10DraftStrategy', () => {
       const payload = JSON.stringify([
         {version: '1.0', callRendererFunction: {functionCallId: 'fn-1', callFunction: deepVal}},
       ]);
-      expect(() => strategy.sanitizeLayout(payload)).not.toThrow();
-      expect(strategy.sanitizeLayout(payload)).not.toBe('');
+      const sanitized = strategy.sanitizeLayout(payload);
+      expect(sanitized).not.toBe('');
+      expect(sanitized).not.toContain('"ok"');
     });
   });
 });

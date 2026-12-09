@@ -18,6 +18,8 @@ export * from './bridge-message.js';
 export {CONTENT_QUIET_MS, CONTENT_SETTLE_MAX_MS} from './content-settle.js';
 export * from './domain-origin-verification.js';
 export * from './instrumentation-overrides.js';
+export * from './mcp-message-filter.js';
+export * from './prototype-pollution.js';
 // TODO: Replace './mcp/index.js' with '@a2ui/mcp-catalog/v0_9' once published to NPM.
 export * from './mcp/index.js';
 export * from './iframe-mcp-client.js';

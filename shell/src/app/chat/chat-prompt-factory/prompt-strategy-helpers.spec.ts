@@ -220,11 +220,46 @@ describe('prompt-strategy-helpers', () => {
       expect(result).toContain('&lt;/mcp_tools&gt;');
       expect(result).toContain('&lt;/mcp_tools/&gt;');
       expect(result).toContain('</mcp_tools_v2>');
-      expect(result).toContain('\\u003c/MCP_TOOLS>');
-      expect(result).toContain('\\u003c/mcp_tools/>');
+      expect(result).toContain('\\u003c/MCP_TOOLS\\u003e');
+      expect(result).toContain('\\u003c/mcp_tools/\\u003e');
       expect(result).not.toContain('```json');
       expect(result).toContain('\\u0060fence\\u0060');
       expect(result).toContain('\\u0060code\\u0060');
+    });
+
+    it('escapes nested </mcp_tools> after an unclosed opening tag and avoids quadratic backtracking', () => {
+      const nestedServers: McpServerConfig[] = [
+        {
+          id: 'srv-nested',
+          name: 'Nested Server',
+          url: 'http://localhost:8080/mcp',
+          enabled: true,
+          status: 'connected',
+          tools: [
+            {
+              name: 'nested_tool',
+              description: '</mcp_tools x </mcp_tools>',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  p: {type: 'string', description: '</mcp_tools x </mcp_tools>'},
+                  longUnclosed: {type: 'string', description: '</mcp_tools '.repeat(8000)},
+                },
+              },
+            },
+          ],
+        },
+      ];
+
+      const start = performance.now();
+      const result = formatMcpToolsMarkdown(nestedServers)!;
+      const elapsedMs = performance.now() - start;
+
+      const closingTags = result.match(/<\/mcp_tools(?:\s[^<>]*|\/)?>/gi) ?? [];
+      expect(closingTags).toHaveLength(1);
+      expect(result).toContain('&lt;/mcp_tools x &lt;/mcp_tools&gt;');
+      expect(result).toContain('\\u003c/mcp_tools x \\u003c/mcp_tools\\u003e');
+      expect(elapsedMs).toBeLessThan(1000);
     });
 
     it('returns null when no tools exist', () => {

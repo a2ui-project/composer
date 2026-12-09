@@ -16,13 +16,9 @@
 
 import {Injectable} from '@angular/core';
 import {DraftProtocolStrategy} from './draft-protocol-strategy';
-import {
-  isPollutingKey,
-  sanitizeGenericValue,
-  sanitizeComponentValue,
-  sanitizeLayout,
-} from './v0-9-draft-strategy';
+import {isPollutingKey, sanitizeComponentValue, sanitizeLayout} from './v0-9-draft-strategy';
 import {CAR_BOOKING_V1_0, BASIC_CATALOG_ID_V1_0} from './initial-draft';
+import {stripPrototypePollutionKeys} from '../../shell/cross-frame-validator/wire-version-validator';
 import {tryParseJsonArray, formatJson} from '../../utils/json';
 
 const REGISTER_MOCK_RULES = 'registerMockRules';
@@ -176,7 +172,7 @@ export class V10DraftStrategy implements DraftProtocolStrategy {
       if (isPollutingKey(key)) {
         continue;
       }
-      cleanedBlock[key] = sanitizeGenericValue(val);
+      cleanedBlock[key] = stripPrototypePollutionKeys(val);
     }
 
     if (

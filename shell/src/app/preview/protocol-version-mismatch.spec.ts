@@ -287,8 +287,12 @@ describe('detectPayloadVersion', () => {
       }
       expect(detectMessageVersion({items: dagNode})).toBeNull();
 
-      const sharedBinding = {'@path': '/user/name'};
-      expect(detectMessageVersion({a: {ok: 1}, b: sharedBinding, c: sharedBinding})).toBe('v1.0');
+      const sharedBranch: Record<string, unknown> = {leaf: {'@path': '/user/name'}};
+      let deepWrap: Record<string, unknown> = sharedBranch;
+      for (let i = 0; i < 62; i++) {
+        deepWrap = {child: deepWrap};
+      }
+      expect(detectMessageVersion({a: deepWrap, b: sharedBranch})).toBe('v1.0');
     });
   });
 });

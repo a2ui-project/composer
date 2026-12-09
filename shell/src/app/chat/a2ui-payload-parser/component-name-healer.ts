@@ -21,13 +21,13 @@ import type {CatalogComponentSchema} from '../../storage/models/catalog-storage.
  * Common typo and synonym mappings across A2UI catalogs.
  */
 export const SYNONYM_MAP: Readonly<Record<string, string>> = Object.assign(Object.create(null), {
-  textbox: 'textfield',
-  textinput: 'textfield',
-  rowlayout: 'row',
-  columnlayout: 'column',
-  choice: 'choicepicker',
-  datepicker: 'datetimeinput',
-  datetimepicker: 'datetimeinput',
+  ['textbox']: 'textfield',
+  ['textinput']: 'textfield',
+  ['rowlayout']: 'row',
+  ['columnlayout']: 'column',
+  ['choice']: 'choicepicker',
+  ['datepicker']: 'datetimeinput',
+  ['datetimepicker']: 'datetimeinput',
 }) as Readonly<Record<string, string>>;
 
 /**

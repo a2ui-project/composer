@@ -300,6 +300,47 @@ describe('V10DynamicValueStrategy', () => {
         ['args']: {},
       });
     });
+
+    it('bounds cyclic objects, fan-out data-binding DAGs, and preserves shared non-cyclic references', () => {
+      const cyclic: Record<string, unknown> = {ok: 1};
+      cyclic['self'] = cyclic;
+      expect(strategy.resolveDynamicValueDeep(cyclic, {resolveDynamicValue: v => v})).toEqual({
+        ok: 1,
+        self: {},
+      });
+
+      // Fan-out data bindings that double per level while staying well under MAX_RESOLUTION_DEPTH.
+      const dataModel: Record<string, unknown> = {'/d0': 'leaf'};
+      for (let i = 1; i <= 25; i++) {
+        const prev = `/d${i - 1}`;
+        dataModel[`/d${i}`] = [{['@path']: prev}, {['@path']: prev}];
+      }
+      const start = performance.now();
+      const fanOut = strategy.resolveDynamicValueDeep(
+        {['@path']: '/d25'},
+        {
+          resolveDynamicValue: node => {
+            if (node && typeof node === 'object' && '@path' in node) {
+              return dataModel[(node as {'@path': string})['@path']];
+            }
+            return node;
+          },
+        },
+      );
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(Array.isArray(fanOut)).toBe(true);
+
+      // Legitimate shared non-cyclic object resolves in both branches.
+      const shared = {label: {['@path']: '/name'}};
+      const resolvedShared = strategy.resolveDynamicValueDeep(
+        {a: shared, b: shared},
+        {
+          resolveDynamicValue: node =>
+            node && typeof node === 'object' && '@path' in node ? 'Ada' : node,
+        },
+      );
+      expect(resolvedShared).toEqual({a: {label: 'Ada'}, b: {label: 'Ada'}});
+    });
   });
 
   describe('hasPrototypePollution', () => {

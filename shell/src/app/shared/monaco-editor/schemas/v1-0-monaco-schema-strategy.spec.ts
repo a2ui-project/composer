@@ -545,6 +545,7 @@ describe('V10MonacoSchemaStrategy', () => {
     expect(() =>
       strategy.buildSchemas({catalog: deepCatalog, catalogs: [deepCatalog]}),
     ).not.toThrow();
+    expect(JSON.stringify(strategy.normalizeRefs(deepSchema))).not.toContain('"type":"string"');
 
     const cyclicSchema: Record<string, unknown> = {type: 'object', properties: {}};
     (cyclicSchema['properties'] as Record<string, unknown>)['self'] = cyclicSchema;

@@ -15,11 +15,7 @@
  */
 
 import {describe, it, expect, beforeEach} from 'vitest';
-import {
-  V09DraftStrategy,
-  sanitizeComponentObject,
-  sanitizeGenericObject,
-} from './v0-9-draft-strategy';
+import {V09DraftStrategy, sanitizeComponentValue} from './v0-9-draft-strategy';
 import {CAR_BOOKING, BASIC_CATALOG_ID_V0_9} from './initial-draft';
 
 describe('V09DraftStrategy', () => {
@@ -182,39 +178,28 @@ describe('V09DraftStrategy', () => {
       expect(parsed[2]).toEqual([[{clean: true}]]);
     });
 
-    it('bounds deeply nested (> 64) and cyclic inputs in sanitizeGenericObject and sanitizeComponentObject without throwing RangeError', () => {
-      let deepGeneric: Record<string, unknown> = {leaf: 'ok'};
+    it('bounds deeply nested (> 64) and cyclic inputs in sanitizeComponentValue and sanitizeLayout without throwing RangeError', () => {
       let deepComp: Record<string, unknown> = {leaf: 'ok'};
       for (let i = 0; i < 80; i++) {
-        deepGeneric = {child: deepGeneric};
         deepComp = {child: deepComp};
       }
-      expect(() => sanitizeGenericObject(deepGeneric)).not.toThrow();
-      expect(() => sanitizeComponentObject(deepComp)).not.toThrow();
-
-      const cyclicGeneric: Record<string, unknown> = {ok: 1};
-      cyclicGeneric['self'] = cyclicGeneric;
-      expect(sanitizeGenericObject(cyclicGeneric)).toEqual({ok: 1, self: {}});
+      expect(JSON.stringify(sanitizeComponentValue(deepComp))).not.toContain('leaf');
 
       const cyclicComp: Record<string, unknown> = {id: 'c1', children: []};
       (cyclicComp['children'] as unknown[]).push(cyclicComp['children']);
-      expect(sanitizeComponentObject(cyclicComp)).toEqual({id: 'c1', children: [[]]});
+      expect(sanitizeComponentValue(cyclicComp)).toEqual({id: 'c1', children: [[]]});
 
-      let dagGeneric: unknown = {ok: 1};
       let dagComp: unknown = {ok: 1};
       for (let i = 0; i < 40; i++) {
-        dagGeneric = [dagGeneric, dagGeneric];
         dagComp = [dagComp, dagComp];
       }
-      expect(() => sanitizeGenericObject({root: dagGeneric})).not.toThrow();
-      expect(() => sanitizeComponentObject({root: dagComp})).not.toThrow();
+      expect(() => sanitizeComponentValue({root: dagComp})).not.toThrow();
 
       const shared = JSON.parse('{"ok": 1, "__proto__": {"polluted": true}}') as Record<
         string,
         unknown
       >;
-      expect(sanitizeGenericObject({a: shared, b: shared})).toEqual({a: {ok: 1}, b: {ok: 1}});
-      expect(sanitizeComponentObject({a: shared, b: shared})).toEqual({a: {ok: 1}, b: {ok: 1}});
+      expect(sanitizeComponentValue({a: shared, b: shared})).toEqual({a: {ok: 1}, b: {ok: 1}});
 
       let deepLayout: unknown = {ok: 1};
       for (let i = 0; i < 80; i++) {
@@ -223,8 +208,9 @@ describe('V09DraftStrategy', () => {
       const deepLayoutJson = JSON.stringify([
         {version: 'v0.9', updateDataModel: {surfaceId: 's1', value: deepLayout}},
       ]);
-      expect(() => strategy.sanitizeLayout(deepLayoutJson)).not.toThrow();
-      expect(strategy.sanitizeLayout(deepLayoutJson)).not.toBe('');
+      const sanitizedDeepLayout = strategy.sanitizeLayout(deepLayoutJson);
+      expect(sanitizedDeepLayout).not.toBe('');
+      expect(sanitizedDeepLayout).not.toContain('"ok"');
     });
   });
 });
