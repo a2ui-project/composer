@@ -176,6 +176,7 @@ export class ComponentTree {
   );
 
   private lastSentHighlight: {session: number; key: string} | null = null;
+  private lastPointer: {readonly x: number; readonly y: number} | null = null;
 
   constructor() {
     effect(onCleanup => {
@@ -279,11 +280,20 @@ export class ComponentTree {
     return this.tabStopKeys().has(`${surfaceId}\0${node.key}`) ? 0 : -1;
   }
 
-  protected onHover(surfaceId: string, node: ComponentTreeNode): void {
+  protected onHover(surfaceId: string, node: ComponentTreeNode, event: MouseEvent): void {
+    if (
+      this.activeFocused() !== null &&
+      this.lastPointer?.x === event.clientX &&
+      this.lastPointer.y === event.clientY
+    ) {
+      return;
+    }
+    this.lastPointer = {x: event.clientX, y: event.clientY};
     this.hovered.set({surfaceId, node});
   }
 
-  protected onHoverEnd(surfaceId: string, node: ComponentTreeNode): void {
+  protected onHoverEnd(surfaceId: string, node: ComponentTreeNode, event: MouseEvent): void {
+    this.lastPointer = {x: event.clientX, y: event.clientY};
     const current = this.hovered();
     if (current?.surfaceId === surfaceId && current.node.key === node.key) {
       this.hovered.set(null);

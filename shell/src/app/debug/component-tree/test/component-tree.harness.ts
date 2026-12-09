@@ -153,21 +153,35 @@ export class ComponentTreeHarness extends ComponentHarness {
   }
 
   /**
-   * Hovers the matching `#id` row (at the given occurrence).
+   * Hovers the matching `#id` row (at the given occurrence). When `pointer` is
+   * provided, dispatches only `mouseenter` at those client coordinates instead
+   * of calling `TestElement.hover()` (which also fires `pointerenter` and
+   * `mouseover`).
    */
-  async hoverRow(id: string, occurrence = 0): Promise<void> {
+  async hoverRow(
+    id: string,
+    occurrence = 0,
+    pointer?: {readonly x: number; readonly y: number},
+  ): Promise<void> {
     const index = await this.findRowIndex(id, occurrence);
     const rows = await this.getRowHarnesses();
-    await rows[index].hover();
+    await rows[index].hover(pointer);
   }
 
   /**
-   * Moves the pointer away from the matching `#id` row (at the given occurrence).
+   * Moves the pointer away from the matching `#id` row (at the given
+   * occurrence). When `pointer` is provided, dispatches only `mouseleave` at
+   * those client coordinates instead of calling `TestElement.mouseAway()`
+   * (which also fires `pointerleave` and `mouseout`).
    */
-  async unhoverRow(id: string, occurrence = 0): Promise<void> {
+  async unhoverRow(
+    id: string,
+    occurrence = 0,
+    pointer?: {readonly x: number; readonly y: number},
+  ): Promise<void> {
     const index = await this.findRowIndex(id, occurrence);
     const rows = await this.getRowHarnesses();
-    await rows[index].unhover();
+    await rows[index].unhover(pointer);
   }
 
   /**
@@ -292,12 +306,22 @@ class ComponentTreeRowHarness extends ComponentHarness {
     await (await this.host()).blur();
   }
 
-  async hover(): Promise<void> {
-    await (await this.host()).hover();
+  async hover(pointer?: {readonly x: number; readonly y: number}): Promise<void> {
+    const host = await this.host();
+    if (pointer) {
+      await host.dispatchEvent('mouseenter', {clientX: pointer.x, clientY: pointer.y});
+      return;
+    }
+    await host.hover();
   }
 
-  async unhover(): Promise<void> {
-    await (await this.host()).mouseAway();
+  async unhover(pointer?: {readonly x: number; readonly y: number}): Promise<void> {
+    const host = await this.host();
+    if (pointer) {
+      await host.dispatchEvent('mouseleave', {clientX: pointer.x, clientY: pointer.y});
+      return;
+    }
+    await host.mouseAway();
   }
 
   async pressKey(key: string | TestKey): Promise<void> {

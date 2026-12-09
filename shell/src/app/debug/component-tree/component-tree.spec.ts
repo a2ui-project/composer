@@ -947,7 +947,7 @@ describe('ComponentTree', () => {
       );
       fixture.detectChanges();
 
-      await harness.hoverRow('#ghost');
+      await harness.hoverRow('#ghost', 0, {x: 10, y: 10});
       expect(sendMessageSpy).not.toHaveBeenCalled();
 
       await harness.focusRow('#root');
@@ -956,7 +956,7 @@ describe('ComponentTree', () => {
       );
 
       // Occurrence 1 is the cyclic child reference; occurrence 0 is the Card #loop definition.
-      await harness.hoverRow('#loop', 1);
+      await harness.hoverRow('#loop', 1, {x: 10, y: 40});
       expect(sendMessageSpy).toHaveBeenLastCalledWith(CLEAR_HIGHLIGHT);
     });
 
@@ -1249,6 +1249,51 @@ describe('ComponentTree', () => {
       await harness.hoverRow('#open');
 
       expect(addSpy.mock.calls.some(([type]) => type === 'keydown')).toBe(false);
+    });
+
+    it('ignores mouseenter at an unchanged pointer position while a row is focused', async () => {
+      await harness.hoverRow('#root', 0, {x: 40, y: 80});
+      await harness.focusRow('#open');
+      await harness.unhoverRow('#root', 0, {x: 45, y: 82});
+      sendMessageSpy.mockClear();
+
+      await harness.hoverRow('#body', 0, {x: 45, y: 82});
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('ignores mouseenter at the previous mouseenter position when no mouseleave fired', async () => {
+      await harness.hoverRow('#root', 0, {x: 40, y: 80});
+      await harness.focusRow('#open');
+      sendMessageSpy.mockClear();
+
+      await harness.hoverRow('#body', 0, {x: 40, y: 80});
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('highlights a hovered row once the pointer moves to a new position while a row is focused', async () => {
+      await harness.hoverRow('#root', 0, {x: 40, y: 80});
+      await harness.focusRow('#open');
+      sendMessageSpy.mockClear();
+
+      await harness.hoverRow('#body', 0, {x: 46, y: 110});
+
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'body', label: 'Text #body'}),
+      );
+    });
+
+    it('highlights a row at an unchanged pointer position when no row is focused', async () => {
+      await harness.hoverRow('#root', 0, {x: 40, y: 80});
+      await harness.unhoverRow('#root', 0, {x: 40, y: 80});
+      sendMessageSpy.mockClear();
+
+      await harness.hoverRow('#body', 0, {x: 40, y: 80});
+
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'body', label: 'Text #body'}),
+      );
     });
   });
 });
