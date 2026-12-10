@@ -84,7 +84,7 @@
     matTooltipClass="component-tree-tooltip"
     [matTooltipShowDelay]="250"
     (mouseenter)="onHover(surfaceId, node, $event)"
-    (mouseleave)="onHoverEnd(surfaceId, node, $event)"
+    (mouseleave)="onHoverEnd(surfaceId, node)"
     (focus)="onFocus(surfaceId, node)"
     (blur)="onBlur(surfaceId, node)"
     (click)="selectNode(surfaceId, node, $event)"

@@ -1251,10 +1251,9 @@ describe('ComponentTree', () => {
       expect(addSpy.mock.calls.some(([type]) => type === 'keydown')).toBe(false);
     });
 
-    it('ignores mouseenter at an unchanged pointer position while a row is focused', async () => {
-      await harness.hoverRow('#root', 0, {x: 40, y: 80});
+    it('ignores mouseenter at the last mousemove position while a row is focused', async () => {
+      await harness.movePointer({x: 45, y: 82});
       await harness.focusRow('#open');
-      await harness.unhoverRow('#root', 0, {x: 45, y: 82});
       sendMessageSpy.mockClear();
 
       await harness.hoverRow('#body', 0, {x: 45, y: 82});
@@ -1262,22 +1261,15 @@ describe('ComponentTree', () => {
       expect(sendMessageSpy).not.toHaveBeenCalled();
     });
 
-    it('ignores mouseenter at the previous mouseenter position when no mouseleave fired', async () => {
+    it('highlights a hovered row when the pointer moves across rows while a row is focused', async () => {
       await harness.hoverRow('#root', 0, {x: 40, y: 80});
+      await harness.movePointer({x: 40, y: 80});
       await harness.focusRow('#open');
       sendMessageSpy.mockClear();
 
-      await harness.hoverRow('#body', 0, {x: 40, y: 80});
-
-      expect(sendMessageSpy).not.toHaveBeenCalled();
-    });
-
-    it('highlights a hovered row once the pointer moves to a new position while a row is focused', async () => {
-      await harness.hoverRow('#root', 0, {x: 40, y: 80});
-      await harness.focusRow('#open');
-      sendMessageSpy.mockClear();
-
-      await harness.hoverRow('#body', 0, {x: 46, y: 110});
+      // Moving from one row to the next emits mouseleave and mouseenter at the same new coordinates.
+      await harness.unhoverRow('#root', 0, {x: 45, y: 82});
+      await harness.hoverRow('#body', 0, {x: 45, y: 82});
 
       expect(sendMessageSpy).toHaveBeenCalledWith(
         highlightMessage({surfaceId: 's', componentId: 'body', label: 'Text #body'}),
@@ -1285,8 +1277,7 @@ describe('ComponentTree', () => {
     });
 
     it('highlights a row at an unchanged pointer position when no row is focused', async () => {
-      await harness.hoverRow('#root', 0, {x: 40, y: 80});
-      await harness.unhoverRow('#root', 0, {x: 40, y: 80});
+      await harness.movePointer({x: 40, y: 80});
       sendMessageSpy.mockClear();
 
       await harness.hoverRow('#body', 0, {x: 40, y: 80});
@@ -1294,6 +1285,21 @@ describe('ComponentTree', () => {
       expect(sendMessageSpy).toHaveBeenCalledWith(
         highlightMessage({surfaceId: 's', componentId: 'body', label: 'Text #body'}),
       );
+    });
+
+    it('removes the host mousemove listener on destroy', () => {
+      const addSpy = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+      const localFixture = TestBed.createComponent(ComponentTree);
+      const hostEl = localFixture.nativeElement as HTMLElement;
+      const removeSpy = vi.spyOn(hostEl, 'removeEventListener');
+      const registeredListener = addSpy.mock.calls.find(
+        ([type], index) => type === 'mousemove' && addSpy.mock.contexts[index] === hostEl,
+      )?.[1];
+
+      localFixture.destroy();
+
+      expect(registeredListener).toBeTypeOf('function');
+      expect(removeSpy).toHaveBeenCalledWith('mousemove', registeredListener);
     });
   });
 });

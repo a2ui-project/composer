@@ -18,6 +18,7 @@ import {
   Component,
   DOCUMENT,
   DestroyRef,
+  ElementRef,
   computed,
   effect,
   inject,
@@ -179,6 +180,12 @@ export class ComponentTree {
   private lastPointer: {readonly x: number; readonly y: number} | null = null;
 
   constructor() {
+    const hostElement = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    const onMouseMove = (event: MouseEvent) => {
+      this.lastPointer = {x: event.clientX, y: event.clientY};
+    };
+    hostElement.addEventListener('mousemove', onMouseMove, {passive: true});
+
     effect(onCleanup => {
       if (!this.hasHighlight()) return;
       const onKeyDown = (event: KeyboardEvent) => {
@@ -211,6 +218,7 @@ export class ComponentTree {
     });
 
     this.destroyRef.onDestroy(() => {
+      hostElement.removeEventListener('mousemove', onMouseMove);
       if (
         this.lastSentHighlight &&
         untracked(() => this.hostCommunication.highlightSession()) ===
@@ -288,12 +296,10 @@ export class ComponentTree {
     ) {
       return;
     }
-    this.lastPointer = {x: event.clientX, y: event.clientY};
     this.hovered.set({surfaceId, node});
   }
 
-  protected onHoverEnd(surfaceId: string, node: ComponentTreeNode, event: MouseEvent): void {
-    this.lastPointer = {x: event.clientX, y: event.clientY};
+  protected onHoverEnd(surfaceId: string, node: ComponentTreeNode): void {
     const current = this.hovered();
     if (current?.surfaceId === surfaceId && current.node.key === node.key) {
       this.hovered.set(null);

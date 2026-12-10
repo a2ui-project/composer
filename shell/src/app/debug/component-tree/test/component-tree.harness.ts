@@ -184,6 +184,11 @@ export class ComponentTreeHarness extends ComponentHarness {
     await rows[index].unhover(pointer);
   }
 
+  /** Dispatches a `mousemove` event on the panel host at the given client coordinates. */
+  async movePointer(pointer: {readonly x: number; readonly y: number}): Promise<void> {
+    await (await this.host()).dispatchEvent('mousemove', {clientX: pointer.x, clientY: pointer.y});
+  }
+
   /**
    * Focuses the matching `#id` row (at the given occurrence) and dispatches the given key.
    */
