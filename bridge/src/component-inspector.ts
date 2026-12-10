@@ -200,7 +200,7 @@ export class ComponentInspector {
         overflow: 'hidden',
         textOverflow: 'ellipsis',
         whiteSpace: 'nowrap',
-        font: '500 11px/16px Roboto, sans-serif',
+        font: '500 11px/1.45 Roboto, sans-serif',
         color: '#ffffff',
         background: '#1a73e8',
         border: '1px solid transparent',
