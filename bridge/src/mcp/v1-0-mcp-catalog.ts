@@ -22,6 +22,7 @@ import {
 } from '@a2ui/web_core/catalog';
 import {z} from 'zod/v3';
 
+import {createFilteredMcpProcessor} from '../mcp-message-filter.js';
 import {
   createCallMcpToolImplementation,
   type McpClientResolver,
@@ -124,7 +125,7 @@ export function createMcpFunctionsCatalog(
       return bridge?.getMcpClient?.() ?? null;
     });
 
-  const processor: McpMessageProcessor = options.processor ?? {
+  const rawProcessor: McpMessageProcessor = options.processor ?? {
     processMessages(messages) {
       const bridge = getGlobalBridge();
       bridge?.getActiveProcessor?.()?.processMessages(messages);
@@ -134,6 +135,11 @@ export function createMcpFunctionsCatalog(
       return bridge?.getActiveProcessor?.()?.model;
     },
   };
+
+  const processor: McpMessageProcessor = createFilteredMcpProcessor(rawProcessor, {
+    allowedVersions: ['1.0'],
+    logTag: 'v1-0-mcp-catalog',
+  });
 
   const baseCallMcpToolImpl = createCallMcpToolImplementation(
     getMcpClientForTool,

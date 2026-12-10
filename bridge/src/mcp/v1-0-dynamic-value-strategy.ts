@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
+import {isPrototypePollutionKey} from '../prototype-pollution.js';
 import {
   type DynamicValueContext,
   type DynamicValueStrategy,
-  isPrototypePollutionKey,
   resolveDynamicTree,
 } from './dynamic-value-strategy.js';
 

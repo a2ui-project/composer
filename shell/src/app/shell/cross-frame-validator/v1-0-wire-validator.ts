@@ -14,12 +14,9 @@
  * limitations under the License.
  */
 
+import {hasPrototypePollution} from 'a2ui-bridge';
 import type {TaggedLogger} from '../../debug/error-logger.service';
-import {
-  hasPrototypePollution,
-  recordError,
-  type A2uiWireVersionValidator,
-} from './wire-version-validator';
+import {recordError, type A2uiWireVersionValidator} from './wire-version-validator';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

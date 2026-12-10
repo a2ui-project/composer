@@ -178,4 +178,69 @@ describe('V09WireValidator', () => {
     expect(result).toBe(false);
     expect(errors.length).toBeGreaterThan(0);
   });
+
+  describe('validateRenderItem', () => {
+    it('rejects top-level prototype pollution keys (__proto__, constructor, prototype)', () => {
+      const expectedError = 'Malformed payload for RENDER_A2UI: prototype pollution key detected.';
+
+      const protoItem = JSON.parse(
+        '{"version":"v0.9","__proto__":{"polluted":true},"createSurface":{"surfaceId":"s1","catalogId":"c1"}}',
+      );
+      const protoErrors: string[] = [];
+      expect(validator.validateRenderItem(protoItem, protoErrors, mockLogger)).toBe(false);
+      expect(protoErrors).toContain(expectedError);
+      expect(mockLogger.error).toHaveBeenCalledWith(expectedError);
+
+      const constructorItem = {
+        version: 'v0.9',
+        createSurface: {surfaceId: 's1', catalogId: 'c1'},
+        constructor: {prototype: {}},
+      };
+      const constructorErrors: string[] = [];
+      expect(validator.validateRenderItem(constructorItem, constructorErrors, mockLogger)).toBe(
+        false,
+      );
+      expect(constructorErrors).toContain(expectedError);
+
+      const prototypeItem = {
+        version: 'v0.9',
+        deleteSurface: {surfaceId: 's1'},
+        prototype: 'evil',
+      };
+      const prototypeErrors: string[] = [];
+      expect(validator.validateRenderItem(prototypeItem, prototypeErrors, mockLogger)).toBe(false);
+      expect(prototypeErrors).toContain(expectedError);
+    });
+
+    it('rejects nested prototype pollution keys inside createSurface, updateComponents, and updateDataModel', () => {
+      const expectedError = 'Malformed payload for RENDER_A2UI: prototype pollution key detected.';
+
+      const nestedCreateSurface = JSON.parse(
+        '{"version":"v0.9","createSurface":{"surfaceId":"s1","catalogId":"c1","__proto__":{"polluted":true}}}',
+      );
+      const createErrors: string[] = [];
+      expect(validator.validateRenderItem(nestedCreateSurface, createErrors, mockLogger)).toBe(
+        false,
+      );
+      expect(createErrors).toContain(expectedError);
+
+      const nestedUpdateComponents = JSON.parse(
+        '{"version":"v0.9","updateComponents":{"surfaceId":"s1","components":[{"id":"c1","component":"Text","__proto__":{"polluted":true}}]}}',
+      );
+      const compErrors: string[] = [];
+      expect(validator.validateRenderItem(nestedUpdateComponents, compErrors, mockLogger)).toBe(
+        false,
+      );
+      expect(compErrors).toContain(expectedError);
+
+      const nestedUpdateDataModel = JSON.parse(
+        '{"version":"v0.9","updateDataModel":{"surfaceId":"s1","value":{"__proto__":{"polluted":true}}}}',
+      );
+      const dataErrors: string[] = [];
+      expect(validator.validateRenderItem(nestedUpdateDataModel, dataErrors, mockLogger)).toBe(
+        false,
+      );
+      expect(dataErrors).toContain(expectedError);
+    });
+  });
 });

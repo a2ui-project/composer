@@ -16,7 +16,7 @@
 
 import {describe, it, expect, vi, beforeEach, afterEach, type Mock} from 'vitest';
 import {V10WireValidator} from './v1-0-wire-validator';
-import {hasPrototypePollution} from './wire-version-validator';
+import {hasPrototypePollution} from 'a2ui-bridge';
 
 describe('V10WireValidator', () => {
   let validator: V10WireValidator;
@@ -735,6 +735,50 @@ describe('V10WireValidator', () => {
       expect(hasPrototypePollution({a: 1}, 0)).toBe(true);
       expect(hasPrototypePollution({a: 1}, -1)).toBe(true);
       expect(hasPrototypePollution('primitive', 0)).toBe(false);
+    });
+
+    it('rejects array subclasses and own or non-enumerable pollution keys on arrays', () => {
+      class CustomArray extends Array<unknown> {}
+      expect(hasPrototypePollution(CustomArray.from([1, 2]))).toBe(true);
+      expect(hasPrototypePollution(Object.create(Array.prototype))).toBe(true);
+
+      const arrWithOwnProto: unknown[] = [];
+      Object.defineProperty(arrWithOwnProto, '__proto__', {
+        value: {polluted: true},
+        configurable: true,
+      });
+      expect(hasPrototypePollution(arrWithOwnProto)).toBe(true);
+
+      const hiddenNestedArr: unknown[] = [1];
+      Object.defineProperty(hiddenNestedArr, 'hidden', {
+        value: JSON.parse('{"__proto__":{"a":1}}'),
+        enumerable: false,
+      });
+      expect(hasPrototypePollution(hiddenNestedArr)).toBe(true);
+    });
+
+    it('fails closed on cyclic objects and cyclic arrays', () => {
+      const cyclicObj: Record<string, unknown> = {ok: 1};
+      cyclicObj['self'] = cyclicObj;
+      expect(hasPrototypePollution(cyclicObj)).toBe(true);
+
+      const cyclicArr: unknown[] = [1];
+      cyclicArr.push(cyclicArr);
+      expect(hasPrototypePollution(cyclicArr)).toBe(true);
+    });
+
+    it('allows small legitimate shared-reference objects within node budget', () => {
+      const shared = {label: 'ok', items: [1, 2]};
+      const payload = {first: shared, second: shared, list: [shared, shared]};
+      expect(hasPrototypePollution(payload)).toBe(false);
+    });
+
+    it('fails closed immediately on compact depth-40 binary DAG when node budget is exhausted', () => {
+      let x: unknown = {ok: 1};
+      for (let i = 0; i < 40; i++) {
+        x = [x, x];
+      }
+      expect(hasPrototypePollution(x)).toBe(true);
     });
   });
 });

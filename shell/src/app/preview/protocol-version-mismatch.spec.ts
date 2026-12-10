@@ -15,7 +15,11 @@
  */
 
 import {describe, it, expect} from 'vitest';
-import {detectPayloadVersion, inspectPayloadVersion} from './protocol-version-mismatch';
+import {
+  detectMessageVersion,
+  detectPayloadVersion,
+  inspectPayloadVersion,
+} from './protocol-version-mismatch';
 
 describe('detectPayloadVersion', () => {
   it('returns null for null, undefined, or empty payload', () => {
@@ -254,6 +258,41 @@ describe('detectPayloadVersion', () => {
         version: 'v0.9',
         anchor: 'v0.9',
       });
+    });
+  });
+
+  describe('recursion and cycle bounds in detectMessageVersion', () => {
+    it('stops safely on deeply nested (> 64) and cyclic payloads without throwing RangeError', () => {
+      let deep: Record<string, unknown> = {'@path': '/too/deep'};
+      for (let i = 0; i < 80; i++) {
+        deep = {child: deep};
+      }
+      expect(detectMessageVersion(deep)).toBeNull();
+
+      const cyclicObj: Record<string, unknown> = {label: 'loop'};
+      cyclicObj['self'] = cyclicObj;
+      expect(detectMessageVersion(cyclicObj)).toBeNull();
+
+      const cyclicUdm: Record<string, unknown> = {surfaceId: 's1'};
+      cyclicUdm['extra'] = cyclicUdm;
+      expect(detectMessageVersion({updateDataModel: cyclicUdm})).toBeNull();
+
+      const cyclicArr: unknown[] = [];
+      cyclicArr.push(cyclicArr);
+      expect(detectMessageVersion({items: cyclicArr})).toBeNull();
+
+      let dagNode: unknown = {ok: 1};
+      for (let i = 0; i < 40; i++) {
+        dagNode = [dagNode, dagNode];
+      }
+      expect(detectMessageVersion({items: dagNode})).toBeNull();
+
+      const sharedBranch: Record<string, unknown> = {leaf: {'@path': '/user/name'}};
+      let deepWrap: Record<string, unknown> = sharedBranch;
+      for (let i = 0; i < 62; i++) {
+        deepWrap = {child: deepWrap};
+      }
+      expect(detectMessageVersion({a: deepWrap, b: sharedBranch})).toBe('v1.0');
     });
   });
 });

@@ -15,21 +15,21 @@
  */
 
 import {isV1ProtocolVersion} from '../protocol/bridge-protocol-strategy.js';
+import {isPrototypePollutionKey} from '../prototype-pollution.js';
 
 /** Maximum recursion depth when resolving nested dynamic values to prevent infinite loops. */
 export const MAX_RESOLUTION_DEPTH = 100;
+
+const MAX_NODE_VISITS = 10_000;
+
+interface VisitBudget {
+  remaining: number;
+}
 
 /** Minimal context interface for evaluating dynamic values. */
 export interface DynamicValueContext {
   resolveDynamicValue<T = unknown>(value: unknown): T;
   set?(path: string, value: unknown): void;
-}
-
-/**
- * Checks whether an object property key is a prototype pollution vector.
- */
-export function isPrototypePollutionKey(key: string): boolean {
-  return key === '__proto__' || key === 'constructor' || key === 'prototype';
 }
 
 /** Checks whether a value is a non-null, non-array object. */
@@ -42,6 +42,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export type DynamicExpressionResult =
   {resolved: true; value: unknown; unchanged?: boolean} | {resolved: false};
+
+/**
+ * Expression evaluator that skips dynamic resolution, used on unchanged
+ * passthrough results to sanitize prototype-pollution keys and enforce
+ * `MAX_RESOLUTION_DEPTH` without re-evaluating expressions.
+ */
+const NO_OP_RESOLVE_EXPRESSION = (): DynamicExpressionResult => ({resolved: false});
 
 /**
  * Recursively resolves dynamic values within arrays, objects, and nested nodes
@@ -57,7 +64,25 @@ export function resolveDynamicTree<T = unknown>(
   resolveExpression: (val: unknown) => DynamicExpressionResult,
   depth = 0,
 ): T {
+  return resolveDynamicTreeInternal<T>(value, resolveExpression, depth, new WeakSet<object>(), {
+    remaining: MAX_NODE_VISITS,
+  });
+}
+
+function resolveDynamicTreeInternal<T = unknown>(
+  value: unknown,
+  resolveExpression: (val: unknown) => DynamicExpressionResult,
+  depth: number,
+  visited: WeakSet<object>,
+  budget: VisitBudget,
+): T {
   if (depth >= MAX_RESOLUTION_DEPTH) {
+    if (Array.isArray(value)) {
+      return [] as unknown as T;
+    }
+    if (typeof value === 'object' && value !== null) {
+      return {} as unknown as T;
+    }
     return value as T;
   }
   if (!isRecord(value) && !Array.isArray(value)) {
@@ -66,26 +91,54 @@ export function resolveDynamicTree<T = unknown>(
   if (typeof (value as {then?: unknown}).then === 'function') {
     return value as T;
   }
-  if (Array.isArray(value)) {
-    return value.map(item =>
-      resolveDynamicTree(item, resolveExpression, depth + 1),
-    ) as unknown as T;
+  if (budget.remaining <= 0 || visited.has(value)) {
+    return (Array.isArray(value) ? [] : {}) as unknown as T;
   }
-  const exprResult = resolveExpression(value);
-  if (exprResult.resolved) {
-    if (exprResult.unchanged || exprResult.value === value) {
-      return exprResult.value as unknown as T;
+  budget.remaining--;
+  visited.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map(item =>
+        resolveDynamicTreeInternal(item, resolveExpression, depth + 1, visited, budget),
+      ) as unknown as T;
     }
-    return resolveDynamicTree(exprResult.value, resolveExpression, depth + 1);
-  }
-  const resolved: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(value)) {
-    if (isPrototypePollutionKey(key)) {
-      continue;
+    const exprResult = resolveExpression(value);
+    let childResolver = resolveExpression;
+    if (exprResult.resolved) {
+      if (exprResult.unchanged || exprResult.value === value) {
+        // Skip expression re-evaluation while still stripping prototype-pollution keys
+        // and enforcing depth/cycle/visit limits across nested args and extra properties.
+        if (exprResult.value !== value) {
+          return resolveDynamicTreeInternal<T>(
+            exprResult.value,
+            NO_OP_RESOLVE_EXPRESSION,
+            depth,
+            visited,
+            budget,
+          );
+        }
+        childResolver = NO_OP_RESOLVE_EXPRESSION;
+      } else {
+        return resolveDynamicTreeInternal(
+          exprResult.value,
+          resolveExpression,
+          depth + 1,
+          visited,
+          budget,
+        );
+      }
     }
-    resolved[key] = resolveDynamicTree(val, resolveExpression, depth + 1);
+    const resolved: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (isPrototypePollutionKey(key)) {
+        continue;
+      }
+      resolved[key] = resolveDynamicTreeInternal(val, childResolver, depth + 1, visited, budget);
+    }
+    return resolved as T;
+  } finally {
+    visited.delete(value);
   }
-  return resolved as T;
 }
 
 /**

@@ -17,6 +17,7 @@
 import {
   A2UI_ONE_SHOT_RPC_KEYS,
   hasDefinedObjectKey,
+  stripPrototypePollutionKeys,
   type A2uiProtocolVersion,
   type RenderA2uiItem,
 } from 'a2ui-bridge';
@@ -25,7 +26,6 @@ import type {
   V10CallAgentFunctionPayload,
   V10RendererFunctionResponsePayload,
 } from '../../shell/cross-frame-validator/v1-0-wire-validator';
-import {stripPrototypePollutionKeys} from '../../shell/cross-frame-validator/wire-version-validator';
 import type {CatalogJson} from '../../storage/models/catalog-storage.model';
 
 /** Canonical A2UI v1.0 RPC envelope keys. */
