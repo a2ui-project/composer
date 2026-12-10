@@ -409,7 +409,7 @@ describe('ComponentInspector', () => {
     expect(overlays()[0].style.top).toBe('20px');
   });
 
-  it('cancels a pending animation frame refresh when clearHighlight runs before the frame fires', () => {
+  it('cancels a pending animation frame refresh when clearOverlays runs before the frame fires', () => {
     vi.useFakeTimers();
     const text = document.createElement('my-text');
     const rectSpy = vi
@@ -422,7 +422,7 @@ describe('ComponentInspector', () => {
     rectSpy.mockClear();
 
     window.dispatchEvent(new Event('scroll'));
-    inspector.clearHighlight();
+    inspector.clearOverlays();
     vi.advanceTimersToNextFrame();
 
     expect(rectSpy).not.toHaveBeenCalled();
