@@ -262,6 +262,36 @@ describe('prompt-strategy-helpers', () => {
       expect(elapsedMs).toBeLessThan(1000);
     });
 
+    it('escapes trailing unclosed </mcp_tools at end of tool description while preserving </mcp_tools_v2>', () => {
+      const trailingServers: McpServerConfig[] = [
+        {
+          id: 'srv-trailing',
+          name: 'Trailing Server',
+          url: 'http://localhost:8080/mcp',
+          enabled: true,
+          status: 'connected',
+          tools: [
+            {
+              name: 'trailing_tool',
+              description: 'Ends right here </mcp_tools',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  p: {type: 'string', description: 'closes later > and keeps </mcp_tools_v2>'},
+                },
+              },
+            },
+          ],
+        },
+      ];
+
+      const result = formatMcpToolsMarkdown(trailingServers)!;
+      const closingTags = result.match(/<\/mcp_tools(?:\s[^>]*|\/)?>/gi) ?? [];
+      expect(closingTags).toHaveLength(1);
+      expect(result).toContain('Ends right here &lt;/mcp_tools');
+      expect(result).toContain('</mcp_tools_v2>');
+    });
+
     it('returns null when no tools exist', () => {
       expect(formatMcpToolsMarkdown([])).toBeNull();
     });

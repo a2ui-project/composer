@@ -99,7 +99,7 @@ export function escapeXmlClosingTag(
     fullTagPattern,
     encoding === 'json' ? '\\u003c$1\\u003e' : '&lt;$1&gt;',
   );
-  const openOnlyPattern = new RegExp(`<(\\/${tagName})(?=[\\s/>])`, 'gi');
+  const openOnlyPattern = new RegExp(`<(\\/${tagName})(?=[\\s/>]|$)`, 'gi');
   return escapedFullTags.replace(openOnlyPattern, encoding === 'json' ? '\\u003c$1' : '&lt;$1');
 }
 

@@ -20,7 +20,7 @@ import {AppComponent} from './app.component';
 import {A2uiSandboxConnection, provideA2uiSandbox} from 'a2ui-bridge/angular';
 import {A2UI_RENDERER_CONFIG, A2uiRendererService} from '@a2ui/angular';
 import {BasicCatalog} from '@a2ui/angular/v0_9';
-import {a2uiBridge, createMcpFunctionsCatalog} from 'a2ui-bridge';
+import {a2uiBridge, createFilteredMcpProcessor, createMcpFunctionsCatalog} from 'a2ui-bridge';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {ANIMATION_MODULE_TYPE, provideZonelessChangeDetection, WritableSignal} from '@angular/core';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
@@ -54,7 +54,7 @@ vi.mock('a2ui-bridge', () => ({
     components: new Map(),
     functions: [],
   }),
-  createFilteredMcpProcessor: <T>(processor: T) => processor,
+  createFilteredMcpProcessor: vi.fn(<T>(processor: T) => processor),
   createMcpCatalogFunctions: vi.fn(() => []),
 }));
 
@@ -310,6 +310,15 @@ describe('AppComponent dual-version native Angular v0.9 & v1.0', () => {
         surfaceId,
         sourceComponentId: 'root',
       }),
+    );
+  });
+
+  it('wraps BasicWithMcpCatalog processor with createFilteredMcpProcessor for v0.9', () => {
+    TestBed.inject(BasicWithMcpCatalog);
+
+    expect(createFilteredMcpProcessor).toHaveBeenCalledWith(
+      expect.objectContaining({processMessages: expect.any(Function)}),
+      expect.objectContaining({allowedVersions: ['v0.9', '0.9']}),
     );
   });
 
