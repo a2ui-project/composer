@@ -144,6 +144,52 @@ export class ComponentTreeHarness extends ComponentHarness {
   }
 
   /**
+   * Blurs the matching `#id` row (at the given occurrence).
+   */
+  async blurRow(id: string, occurrence = 0): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].blur();
+  }
+
+  /**
+   * Hovers the matching `#id` row (at the given occurrence). When `pointer` is
+   * provided, dispatches only `mouseenter` at those client coordinates instead
+   * of calling `TestElement.hover()` (which also fires `pointerenter` and
+   * `mouseover`).
+   */
+  async hoverRow(
+    id: string,
+    occurrence = 0,
+    pointer?: {readonly x: number; readonly y: number},
+  ): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].hover(pointer);
+  }
+
+  /**
+   * Moves the pointer away from the matching `#id` row (at the given
+   * occurrence). When `pointer` is provided, dispatches only `mouseleave` at
+   * those client coordinates instead of calling `TestElement.mouseAway()`
+   * (which also fires `pointerleave` and `mouseout`).
+   */
+  async unhoverRow(
+    id: string,
+    occurrence = 0,
+    pointer?: {readonly x: number; readonly y: number},
+  ): Promise<void> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    await rows[index].unhover(pointer);
+  }
+
+  /** Dispatches a `mousemove` event on the panel host at the given client coordinates. */
+  async movePointer(pointer: {readonly x: number; readonly y: number}): Promise<void> {
+    await (await this.host()).dispatchEvent('mousemove', {clientX: pointer.x, clientY: pointer.y});
+  }
+
+  /**
    * Focuses the matching `#id` row (at the given occurrence) and dispatches the given key.
    */
   async pressKeyOnRow(id: string, key: string | TestKey, occurrence = 0): Promise<void> {
@@ -259,6 +305,28 @@ class ComponentTreeRowHarness extends ComponentHarness {
 
   async focus(): Promise<void> {
     await (await this.host()).focus();
+  }
+
+  async blur(): Promise<void> {
+    await (await this.host()).blur();
+  }
+
+  async hover(pointer?: {readonly x: number; readonly y: number}): Promise<void> {
+    const host = await this.host();
+    if (pointer) {
+      await host.dispatchEvent('mouseenter', {clientX: pointer.x, clientY: pointer.y});
+      return;
+    }
+    await host.hover();
+  }
+
+  async unhover(pointer?: {readonly x: number; readonly y: number}): Promise<void> {
+    const host = await this.host();
+    if (pointer) {
+      await host.dispatchEvent('mouseleave', {clientX: pointer.x, clientY: pointer.y});
+      return;
+    }
+    await host.mouseAway();
   }
 
   async pressKey(key: string | TestKey): Promise<void> {

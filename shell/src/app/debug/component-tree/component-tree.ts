@@ -14,11 +14,24 @@
  * limitations under the License.
  */
 
-import {Component, computed, inject, linkedSignal, signal} from '@angular/core';
+import {
+  Component,
+  DOCUMENT,
+  DestroyRef,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  linkedSignal,
+  signal,
+  untracked,
+} from '@angular/core';
 import {NgTemplateOutlet} from '@angular/common';
 import {MatTooltipModule} from '@angular/material/tooltip';
+import {HighlightComponentPayload, PreviewBridgeMessageType} from 'a2ui-bridge';
 import {StateSync} from '../../chat/state-sync/state-sync';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
+import {HostCommunication} from '../../shell/host-communication/host-communication';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
 import {JsonParseResult, formatJson, tryParseJsonArray} from '../../utils/json';
 import {
@@ -39,11 +52,36 @@ export interface TreeNodeRef {
   readonly id: string;
 }
 
+interface VisibleNodeEntry {
+  readonly surfaceId: string;
+  readonly node: ComponentTreeNode;
+}
+
+function surfaceRoots(tree: SurfaceComponentTree): readonly ComponentTreeNode[] {
+  return tree.root ? [tree.root, ...tree.unreachable] : tree.unreachable;
+}
+
+function findNode(
+  nodes: readonly ComponentTreeNode[],
+  match: (node: ComponentTreeNode) => boolean,
+  collapsed?: ReadonlySet<string>,
+): ComponentTreeNode | null {
+  for (const node of nodes) {
+    if (match(node)) return node;
+    if (!collapsed?.has(node.key)) {
+      const found = findNode(node.children, match, collapsed);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 /**
  * A workspace panel showing the component tree of the current A2UI document.
  *
  * The tree is derived from the document itself (the active draft) and the
- * catalog schema; see {@link buildComponentTrees}.
+ * catalog schema; see {@link buildComponentTrees}. Hovering or focusing a tree
+ * node outlines its rendered instances in the preview via `HIGHLIGHT_COMPONENT`.
  */
 @Component({
   selector: 'a2ui-composer-component-tree',
@@ -53,8 +91,11 @@ export interface TreeNodeRef {
   styleUrl: './component-tree.scss',
 })
 export class ComponentTree {
+  private readonly hostCommunication = inject(HostCommunication);
   private readonly stateSync = inject(StateSync);
   private readonly catalogManagement = inject(CatalogManagement);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly document = inject(DOCUMENT);
   private readonly parsedDraft = computed<JsonParseResult<unknown[]>>(() => {
     const draft = this.stateSync.activeDraft();
     return draft.trim() ? tryParseJsonArray(draft) : {success: true, data: []};
@@ -74,17 +115,7 @@ export class ComponentTree {
       if (!current || !trees) return current;
       const tree = trees.find(tree => tree.surfaceId === current.surfaceId);
       if (!tree) return null;
-      const roots = tree.root ? [tree.root, ...tree.unreachable] : tree.unreachable;
-      const findNode = (
-        nodes: readonly ComponentTreeNode[],
-        match: (node: ComponentTreeNode) => boolean,
-      ): ComponentTreeNode | null => {
-        for (const node of nodes) {
-          const found = match(node) ? node : findNode(node.children, match);
-          if (found) return found;
-        }
-        return null;
-      };
+      const roots = surfaceRoots(tree);
       if (findNode(roots, node => node.key === current.key)) return current;
       const fallback = findNode(roots, node => node.id === current.id);
       return fallback ? {surfaceId: tree.surfaceId, key: fallback.key, id: fallback.id} : null;
@@ -123,6 +154,110 @@ export class ComponentTree {
     return buildComponentTrees(result.data, catalog);
   });
 
+  /** Currently hovered tree row, cleared if it leaves the visible tree. */
+  private readonly hovered = this.createVisibleNodeSignal();
+
+  /** Currently focused tree row while focus is inside the tree, cleared if hidden or removed. */
+  private readonly activeFocused = this.createVisibleNodeSignal();
+
+  private readonly highlightedPayload = computed<HighlightComponentPayload | null>(() => {
+    const entry = this.hovered() ?? this.activeFocused();
+    if (!entry || entry.node.status !== 'ok') return null;
+    const {surfaceId, node} = entry;
+    if (!surfaceId.trim() || !node.id.trim()) return null;
+    return {
+      surfaceId,
+      componentId: node.id,
+      ...(node.type ? {label: `${node.type} #${node.id}`} : {}),
+    };
+  });
+
+  private readonly hasHighlight = computed(
+    () => this.hostCommunication.highlightSession() !== null && this.highlightedPayload() !== null,
+  );
+
+  private lastSentHighlight: {session: number; key: string} | null = null;
+  private lastPointer: {readonly x: number; readonly y: number} | null = null;
+
+  constructor() {
+    const hostElement = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    const onMouseMove = (event: MouseEvent) => {
+      this.lastPointer = {x: event.clientX, y: event.clientY};
+    };
+    hostElement.addEventListener('mousemove', onMouseMove, {passive: true});
+
+    effect(onCleanup => {
+      if (!this.hasHighlight()) return;
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          this.clearHighlight();
+        }
+      };
+      this.document.addEventListener('keydown', onKeyDown);
+      onCleanup(() => this.document.removeEventListener('keydown', onKeyDown));
+    });
+
+    effect(() => {
+      const session = this.hostCommunication.highlightSession();
+      if (session === null) {
+        this.lastSentHighlight = null;
+        return;
+      }
+      if (this.lastSentHighlight && this.lastSentHighlight.session !== session) {
+        this.lastSentHighlight = null;
+      }
+      const payload = this.highlightedPayload();
+      const nextKey = payload
+        ? `${payload.surfaceId}\0${payload.componentId}\0${payload.label ?? ''}`
+        : null;
+      if (nextKey === (this.lastSentHighlight?.key ?? null)) return;
+      const sent = untracked(() => this.sendHighlight(payload));
+      if (sent || nextKey === null) {
+        this.lastSentHighlight = nextKey ? {session, key: nextKey} : null;
+      }
+    });
+
+    this.destroyRef.onDestroy(() => {
+      hostElement.removeEventListener('mousemove', onMouseMove);
+      if (
+        this.lastSentHighlight &&
+        untracked(() => this.hostCommunication.highlightSession()) ===
+          this.lastSentHighlight.session
+      ) {
+        this.sendHighlight(null);
+      }
+    });
+  }
+
+  private createVisibleNodeSignal() {
+    return linkedSignal<
+      {trees: SurfaceComponentTree[]; collapsed: ReadonlySet<string>},
+      VisibleNodeEntry | null
+    >({
+      source: () => ({trees: this.trees(), collapsed: this.collapsed()}),
+      computation: ({trees, collapsed}, previous) => {
+        const current = previous?.value;
+        if (!current) return null;
+        const tree = trees.find(t => t.surfaceId === current.surfaceId);
+        if (!tree) return null;
+        const node = findNode(
+          surfaceRoots(tree),
+          candidate => candidate.key === current.node.key,
+          collapsed,
+        );
+        return node ? {surfaceId: current.surfaceId, node} : null;
+      },
+    });
+  }
+
+  private sendHighlight(payload: HighlightComponentPayload | null): boolean {
+    return this.hostCommunication.sendMessage({
+      type: PreviewBridgeMessageType.HIGHLIGHT_COMPONENT,
+      payload:
+        payload ?? ({surfaceId: null, componentId: null} satisfies HighlightComponentPayload),
+    });
+  }
+
   protected isExpanded(node: ComponentTreeNode): boolean {
     return !this.collapsed().has(node.key);
   }
@@ -153,8 +288,41 @@ export class ComponentTree {
     return this.tabStopKeys().has(`${surfaceId}\0${node.key}`) ? 0 : -1;
   }
 
+  protected onHover(surfaceId: string, node: ComponentTreeNode, event: MouseEvent): void {
+    if (
+      this.activeFocused() !== null &&
+      this.lastPointer?.x === event.clientX &&
+      this.lastPointer.y === event.clientY
+    ) {
+      return;
+    }
+    this.hovered.set({surfaceId, node});
+  }
+
+  protected onHoverEnd(surfaceId: string, node: ComponentTreeNode): void {
+    const current = this.hovered();
+    if (current?.surfaceId === surfaceId && current.node.key === node.key) {
+      this.hovered.set(null);
+    }
+  }
+
   protected onFocus(surfaceId: string, node: ComponentTreeNode): void {
     this.focused.set({surfaceId, key: node.key, id: node.id});
+    this.activeFocused.set({surfaceId, node});
+    this.hovered.set(null);
+  }
+
+  protected onBlur(surfaceId: string, node: ComponentTreeNode): void {
+    const current = this.activeFocused();
+    if (current?.surfaceId === surfaceId && current.node.key === node.key) {
+      this.activeFocused.set(null);
+    }
+  }
+
+  /** Clears any active hover or focus preview highlight. */
+  clearHighlight(): void {
+    this.hovered.set(null);
+    this.activeFocused.set(null);
   }
 
   selectNode(surfaceId: string, node: ComponentTreeNode, event?: Event): void {

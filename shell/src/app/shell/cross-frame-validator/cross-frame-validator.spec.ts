@@ -1398,6 +1398,83 @@ describe('CrossFrameValidator', () => {
     });
   });
 
+  describe('HIGHLIGHT_COMPONENT', () => {
+    function validateHighlight(payload: unknown): boolean {
+      return CrossFrameValidator.validateOutgoingMessage(
+        {type: PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, payload},
+        undefined,
+        mockLogger,
+      );
+    }
+
+    it('accepts valid HIGHLIGHT_COMPONENT payloads with component and label', () => {
+      expect(validateHighlight({surfaceId: 's1', componentId: 'root', label: 'Column #root'})).toBe(
+        true,
+      );
+      expect(mockLogger.error).not.toHaveBeenCalled();
+      expect(mockLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it('accepts valid HIGHLIGHT_COMPONENT clear payloads with null ids', () => {
+      expect(validateHighlight({surfaceId: null, componentId: null})).toBe(true);
+      expect(mockLogger.error).not.toHaveBeenCalled();
+      expect(mockLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, unknown, string]>([
+      ['null payload', null, 'Malformed payload for HIGHLIGHT_COMPONENT: must be an object.'],
+      ['array payload', [], 'Malformed payload for HIGHLIGHT_COMPONENT: must be an object.'],
+      [
+        'non-string surfaceId',
+        {surfaceId: 123, componentId: 'root'},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a non-empty string or null.',
+      ],
+      [
+        'empty surfaceId',
+        {surfaceId: '', componentId: 'root'},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a non-empty string or null.',
+      ],
+      [
+        'whitespace-only surfaceId',
+        {surfaceId: '   ', componentId: 'root'},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a non-empty string or null.',
+      ],
+      [
+        'undefined componentId',
+        {surfaceId: 's1', componentId: undefined},
+        'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a non-empty string or null.',
+      ],
+      [
+        'empty componentId',
+        {surfaceId: 's1', componentId: ''},
+        'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a non-empty string or null.',
+      ],
+      [
+        'whitespace-only componentId',
+        {surfaceId: 's1', componentId: ' \t '},
+        'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a non-empty string or null.',
+      ],
+      [
+        'half-null componentId',
+        {surfaceId: 's1', componentId: null},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId and componentId must both be non-empty strings or both be null.',
+      ],
+      [
+        'half-null surfaceId',
+        {surfaceId: null, componentId: 'root'},
+        'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId and componentId must both be non-empty strings or both be null.',
+      ],
+      [
+        'non-string label',
+        {surfaceId: 's1', componentId: 'root', label: 42},
+        'Malformed payload for HIGHLIGHT_COMPONENT: label must be a string if present.',
+      ],
+    ])('rejects HIGHLIGHT_COMPONENT with %s', (_caseName, payload, expectedError) => {
+      expect(validateHighlight(payload)).toBe(false);
+      expect(mockLogger.error).toHaveBeenCalledWith(expectedError);
+    });
+  });
+
   describe('Custom Logger Integration', () => {
     it('routes error messages to custom logger when provided to validateOutgoingMessage', () => {
       const customLogger = {error: vi.fn(), warn: vi.fn()};

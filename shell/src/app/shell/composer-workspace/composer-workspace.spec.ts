@@ -1411,6 +1411,19 @@ describe('ComposerWorkspace Dashboard', () => {
 
         expect(propertyEditor.disabled()).toBe(false);
       });
+
+      it('clears the Component Tree highlight only when its Dockview tab is hidden', () => {
+        manager.openPanel(ComposerPanelId.ComponentTree);
+        const clearHighlightSpy = vi.spyOn(componentTree, 'clearHighlight');
+
+        // Activating a panel in another group leaves Component Tree visible.
+        manager.openPanel(ComposerPanelId.PropertyEditor);
+        expect(clearHighlightSpy).not.toHaveBeenCalled();
+
+        // Activating a sibling tab in the same group hides Component Tree.
+        manager.openPanel(ComposerPanelId.Rendered);
+        expect(clearHighlightSpy).toHaveBeenCalledTimes(1);
+      });
     });
   });
 });

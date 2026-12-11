@@ -19,6 +19,7 @@ import {
   UpdateDataModelDetails,
   SetBlockingStatePayload,
   SetThemePayload,
+  HighlightComponentPayload,
   DataModelChangePayload,
   ThemePreference,
 } from 'a2ui-bridge';
@@ -263,6 +264,51 @@ export class CrossFrameValidator {
 
       case PreviewBridgeMessageType.SEND_TO_SERVER: {
         return CrossFrameValidator.validateSendToServerPayload(msgPayload, errors, logger);
+      }
+
+      case PreviewBridgeMessageType.HIGHLIGHT_COMPONENT: {
+        if (!msgPayload || typeof msgPayload !== 'object' || Array.isArray(msgPayload)) {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: must be an object.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        const {surfaceId, componentId, label} = msgPayload as Partial<HighlightComponentPayload>;
+        if (surfaceId !== null && (typeof surfaceId !== 'string' || !surfaceId.trim())) {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId must be a non-empty string or null.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        if (componentId !== null && (typeof componentId !== 'string' || !componentId.trim())) {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: componentId must be a non-empty string or null.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        if ((surfaceId === null) !== (componentId === null)) {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: surfaceId and componentId must both be non-empty strings or both be null.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        if (label !== undefined && typeof label !== 'string') {
+          recordError(
+            'Malformed payload for HIGHLIGHT_COMPONENT: label must be a string if present.',
+            errors,
+            logger,
+          );
+          return false;
+        }
+        return true;
       }
 
       default: {

@@ -34,12 +34,15 @@ import {
   BridgeMessage,
   SetBlockingStatePayload,
   SetThemePayload,
+  HighlightComponentPayload,
   DataModelChangePayload,
   CreateSurfaceCommand,
+  RenderA2uiItem,
   ThemePreference,
   McpResponsePayload,
   isV10RpcEnvelopeItem,
 } from './bridge-message';
+import {ComponentInspector} from './component-inspector';
 
 import {IframeMcpClient} from './iframe-mcp-client';
 
@@ -194,6 +197,20 @@ interface ActiveRenderer {
 
   /** Active dynamic surface IDs tracked for deletion/reset. */
   activeSurfaceIds: Set<string>;
+
+  /** The single surface ID passed to `onSurfaceReady` (rendered on screen), if any. */
+  renderedSurfaceId: string | null;
+
+  /**
+   * Latest non-empty highlight requested by the host, retained across two-step
+   * `createSurface` remounts so `PreviewBridge` only outlines components belonging
+   * to the currently rendered surface.
+   */
+  requestedHighlight: {
+    readonly surfaceId: string;
+    readonly componentId: string;
+    readonly label?: string;
+  } | null;
 }
 
 /**
@@ -212,6 +229,7 @@ interface ActiveRenderer {
  *    - `GET_CATALOG`: Fetches catalog metadata definitions, stripping potential JS security prefixes.
  *    - `GET_COMPONENT_USAGES`: Requests the active renderer's registered component usage samples.
  *    - `GET_DEMOS`: Requests the active renderer's registered named demos.
+ *    - `HIGHLIGHT_COMPONENT`: Outlines (or clears the outline of) the rendered instances of a component via {@link ComponentInspector}.
  *    - `SET_THEME`: Applies a light/dark theme preference and notifies the active renderer.
  *
  * 2. **Bridge ➡️ Shell (Outgoing Messages)**:
@@ -318,12 +336,20 @@ export class PreviewBridge {
   private pendingSurfaceResize: SurfaceResizePayload | null = null;
   private surfaceResizeFlushId?: ReturnType<typeof setTimeout>;
 
+  /**
+   * Outlines the rendered instances of an A2UI component on request
+   * (`HIGHLIGHT_COMPONENT`), for renderers that mark their component hosts.
+   * Initialized before `surfaceResizeObserver` because its resize callback refreshes active overlays.
+   */
+  private readonly componentInspector = new ComponentInspector();
+
   /** Handles DOM mutations and window viewport resizing to broadcast dimension updates to the host. */
   private readonly surfaceResizeObserver = new SurfaceResizeObserver(dimensions => {
     if (this.settleWhenMeasurable) {
       this.settleWhenMeasurable = false;
       this.settleMeasurableContent();
     }
+    this.componentInspector.scheduleRefresh();
     this.queueSurfaceResize(
       this.contentReady === undefined
         ? dimensions
@@ -467,6 +493,7 @@ export class PreviewBridge {
       const shouldForce = this.forceNextSurfaceResize;
       this.forceNextSurfaceResize = false;
       this.dispatchSurfaceResize(shouldForce);
+      this.componentInspector.scheduleRefresh();
     }, 0);
   }
 
@@ -640,6 +667,8 @@ export class PreviewBridge {
       processor,
       config,
       activeSurfaceIds,
+      renderedSurfaceId: null,
+      requestedHighlight: null,
     };
     this.activeProtocolVersion = this.inferProtocolVersionFromConfig(config);
     this.resetContentReadiness();
@@ -666,6 +695,7 @@ export class PreviewBridge {
     this.sendMessage({
       type: PreviewBridgeMessageType.RENDERER_READY,
       supportsRenderId: true,
+      supportsHighlight: true,
     });
     // The host ignores RENDERER_READY until it has the catalog it already asked for,
     // so a request the previous renderer left unanswered is answered now.
@@ -674,6 +704,7 @@ export class PreviewBridge {
     }
 
     this.dispatchSurfaceResize(true);
+    this.componentInspector.start();
 
     const attachConnection = {
       unsubscribe: () => {
@@ -687,6 +718,7 @@ export class PreviewBridge {
           this.deferredFollowUpRenders.length = 0;
           this.activeRenderer = null;
           this.activeProtocolVersion = 'v0.9';
+          this.componentInspector.stop();
         }
         surfaceConnection.unsubscribe();
         this.activeConnections.delete(attachConnection);
@@ -736,6 +768,7 @@ export class PreviewBridge {
       this.surfaceResizeFlushId = undefined;
     }
     this.pendingSurfaceResize = null;
+    this.componentInspector.stop();
     if (typeof window !== 'undefined') {
       window.removeEventListener('message', this.messageListener);
     }
@@ -885,6 +918,10 @@ export class PreviewBridge {
         this.handleSetTheme(data.payload);
         break;
 
+      case PreviewBridgeMessageType.HIGHLIGHT_COMPONENT:
+        this.handleHighlightComponent(data.payload);
+        break;
+
       default:
         console.warn(`PreviewBridge: Unrecognized incoming message type: ${data.type}`);
     }
@@ -897,6 +934,48 @@ export class PreviewBridge {
     const payloadObj = payload as McpResponsePayload | undefined;
     if (!payloadObj || typeof payloadObj.requestId !== 'string') return;
     this.mcpClient?.handleResponse(payloadObj);
+  }
+
+  /**
+   * Handles incoming requests to outline (or stop outlining) the rendered
+   * instances of a component.
+   */
+  private handleHighlightComponent(payload: unknown): void {
+    if (!this.activeRenderer) return;
+    const payloadObj =
+      payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as Partial<HighlightComponentPayload>)
+        : null;
+    if (
+      typeof payloadObj?.surfaceId !== 'string' ||
+      typeof payloadObj.componentId !== 'string' ||
+      !payloadObj.surfaceId.trim() ||
+      !payloadObj.componentId.trim()
+    ) {
+      this.activeRenderer.requestedHighlight = null;
+      this.componentInspector.clearHighlight();
+      return;
+    }
+    this.activeRenderer.requestedHighlight = {
+      surfaceId: payloadObj.surfaceId,
+      componentId: payloadObj.componentId,
+      ...(typeof payloadObj.label === 'string' ? {label: payloadObj.label} : {}),
+    };
+    this.syncRequestedHighlight();
+  }
+
+  /**
+   * Reconciles `requestedHighlight` against the renderer's currently rendered surface.
+   * When `defer` is true (during `handleRenderA2ui`), stores the inspector target without
+   * querying the DOM immediately so `scheduleSurfaceResize()` draws once after mount.
+   */
+  private syncRequestedHighlight(defer = false): void {
+    const highlight = this.activeRenderer?.requestedHighlight;
+    if (!highlight || this.activeRenderer?.renderedSurfaceId !== highlight.surfaceId) {
+      this.componentInspector.clearHighlight();
+      return;
+    }
+    this.componentInspector.highlight(highlight, {defer});
   }
 
   /**
@@ -1161,15 +1240,32 @@ export class PreviewBridge {
         });
       }
 
-      if (rendered && hasCreateSurface && firstSurfaceId) {
-        this.activeRenderer.config.onSurfaceReady(firstSurfaceId);
-      }
-
       if (rendered) {
+        if (hasCreateSurface && firstSurfaceId) {
+          this.activeRenderer.renderedSurfaceId = firstSurfaceId;
+          this.activeRenderer.config.onSurfaceReady(firstSurfaceId);
+        }
+        const renderedSurfaceId = this.activeRenderer.renderedSurfaceId;
+        if (renderedSurfaceId !== null) {
+          let deletedRenderedSurface = false;
+          for (const item of payload) {
+            if (!item || typeof item !== 'object') continue;
+            const record = item as RenderA2uiItem;
+            if (record.createSurface?.surfaceId === renderedSurfaceId) {
+              deletedRenderedSurface = false;
+            } else if (record.deleteSurface?.surfaceId === renderedSurfaceId) {
+              deletedRenderedSurface = true;
+            }
+          }
+          if (deletedRenderedSurface) {
+            this.activeRenderer.renderedSurfaceId = null;
+          }
+        }
         // Report readiness once the renderer's first content reaches the DOM (forced there,
         // because readiness changes even when dimensions don't).
         this.waitForInitialContent(payload as A2uiMessage[]);
       }
+      this.syncRequestedHighlight(true);
       // Measure after every render, on the next tick so asynchronous framework rendering
       // and DOM attachment complete. Not forced: readiness doesn't change here, so a
       // measurement with unchanged dimensions has nothing new to report.
@@ -1202,6 +1298,14 @@ export class PreviewBridge {
       }
     }
     activeSurfaceIds.clear();
+    this.activeRenderer.renderedSurfaceId = null;
+    // During a two-step createSurface remount (scheduleResize === false), retain
+    // requestedHighlight so Step 2's syncRequestedHighlight(true) reconciles it
+    // once the remounted surface mounts.
+    if (scheduleResize) {
+      this.activeRenderer.requestedHighlight = null;
+    }
+    this.componentInspector.clearHighlight();
 
     if (config.onSurfaceCleared) {
       config.onSurfaceCleared();

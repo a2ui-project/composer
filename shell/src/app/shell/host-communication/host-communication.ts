@@ -52,6 +52,8 @@ export declare interface MessageEnvelope {
   renderId?: string;
   /** Capability flag announced on RENDERER_READY when PreviewBridge echoes renderId */
   supportsRenderId?: boolean;
+  /** Capability flag announced on RENDERER_READY when PreviewBridge accepts HIGHLIGHT_COMPONENT */
+  supportsHighlight?: boolean;
   /** Fully resolved origin URI string of the dispatching sender */
   origin: string;
   /** Epoch millisecond timestamp recording when the message was received */
@@ -140,8 +142,15 @@ export class HostCommunication implements OnDestroy {
    * or reset the others.
    */
   private readonly readyWindows = new Set<Window>();
+  /**
+   * Guest windows whose `RENDERER_READY` handshake advertised
+   * `supportsHighlight: true`, mapped to a monotonic handshake session id.
+   */
+  private readonly highlightCapableWindows = new Map<Window, number>();
+  private nextHighlightSessionId = 1;
   private readonly latestEnvelopeSignal = signal<MessageEnvelope | null>(null);
   private readonly isRendererReadySignal = signal<boolean>(false);
+  private readonly highlightSessionSignal = signal<number | null>(null);
 
   /** Readonly signal tracking the most recent message envelope */
   readonly latestEnvelope: Signal<MessageEnvelope | null> = this.latestEnvelopeSignal.asReadonly();
@@ -152,6 +161,14 @@ export class HostCommunication implements OnDestroy {
    * the coarse signal for consumers such as the raw frame's watchdog message.
    */
   readonly isRendererReady = this.isRendererReadySignal.asReadonly();
+
+  /**
+   * Monotonic session id of the primary (`DefaultTarget.REPLACE`) preview
+   * frame's active `HIGHLIGHT_COMPONENT`-capable `RENDERER_READY` handshake,
+   * or `null` when no explicit primary frame is ready or it did not advertise
+   * `supportsHighlight`. Never falls back to `DefaultTarget.KEEP` frames.
+   */
+  readonly highlightSession = this.highlightSessionSignal.asReadonly();
 
   private readonly messageStreamSubject = new ReplaySubject<MessageEnvelope>(1);
   /** Uncoalesced hot event stream broadcasting all incoming message envelopes */
@@ -385,6 +402,7 @@ export class HostCommunication implements OnDestroy {
         payload: data.payload,
         ...(typeof data.renderId === 'string' && data.renderId ? {renderId: data.renderId} : {}),
         ...(data.supportsRenderId === true ? {supportsRenderId: true} : {}),
+        ...(data.supportsHighlight === true ? {supportsHighlight: true} : {}),
         origin: event.origin,
         timestamp: Date.now(),
         sourceWindow: (event.source as Window) ?? null,
@@ -400,6 +418,11 @@ export class HostCommunication implements OnDestroy {
       }
       const sourceWindow = envelope.sourceWindow ?? null;
       if (type === PreviewBridgeMessageType.RENDERER_READY && sourceWindow) {
+        if (envelope.supportsHighlight) {
+          this.highlightCapableWindows.set(sourceWindow, this.nextHighlightSessionId++);
+        } else {
+          this.highlightCapableWindows.delete(sourceWindow);
+        }
         this.markWindowReady(sourceWindow);
         // Only the frame that just announced itself needs the theme. Frames
         // that are already up received it on their own handshake, and frames
@@ -657,6 +680,16 @@ export class HostCommunication implements OnDestroy {
       this.iframeWindow = sourceWindow;
     }
     this.isRendererReadySignal.set(true);
+    this.updateDefaultHighlightSession();
+  }
+
+  private updateDefaultHighlightSession(): void {
+    const defaultWindow = this.hasExplicitDefaultTarget
+      ? this.resolveTargetWindow(undefined)
+      : null;
+    const session =
+      defaultWindow !== null ? (this.highlightCapableWindows.get(defaultWindow) ?? null) : null;
+    this.highlightSessionSignal.set(session);
   }
 
   /**
@@ -742,8 +775,10 @@ export class HostCommunication implements OnDestroy {
       this.registeredWindows.clear();
       this.iframeWindows.clear();
       this.readyWindows.clear();
+      this.highlightCapableWindows.clear();
       this.earlyMessageBuffer.length = 0;
       this.isRendererReadySignal.set(false);
+      this.highlightSessionSignal.set(null);
       for (const unregisteredWindow of unregisteredWindows) {
         this.windowUnregisteredSubject.next(unregisteredWindow);
       }
@@ -755,6 +790,7 @@ export class HostCommunication implements OnDestroy {
       const previousWindow = this.iframeWindows.get(target);
       if (previousWindow) {
         this.readyWindows.delete(previousWindow);
+        this.highlightCapableWindows.delete(previousWindow);
       }
       this.registeredIframes.add(target);
       windowTarget = target.contentWindow;
@@ -770,6 +806,7 @@ export class HostCommunication implements OnDestroy {
 
     if (windowTarget) {
       this.readyWindows.delete(windowTarget);
+      this.highlightCapableWindows.delete(windowTarget);
     }
     this.dropQueuedMessages(queuedTarget =>
       this.addressesTarget(queuedTarget, target, windowTarget),
@@ -787,6 +824,7 @@ export class HostCommunication implements OnDestroy {
       this.iframeWindow = windowTarget;
     }
     this.isRendererReadySignal.set(this.readyWindows.size > 0);
+    this.updateDefaultHighlightSession();
     if (windowTarget) {
       this.flushEarlyMessages();
     }
@@ -840,6 +878,7 @@ export class HostCommunication implements OnDestroy {
     }
     if (targetWindow) {
       this.readyWindows.delete(targetWindow);
+      this.highlightCapableWindows.delete(targetWindow);
     }
     this.dropQueuedMessages(queuedTarget =>
       this.addressesTarget(queuedTarget, target, targetWindow),
@@ -847,13 +886,15 @@ export class HostCommunication implements OnDestroy {
     if (this.registeredIframes.size === 0 && this.registeredWindows.size === 0) {
       // Nothing is registered any more, so no readiness can be current.
       this.readyWindows.clear();
+      this.highlightCapableWindows.clear();
     }
     this.isRendererReadySignal.set(this.readyWindows.size > 0);
     if (wasDefaultTarget) {
       this.hasExplicitDefaultTarget = false;
-      if (this.isTargetReady(undefined)) {
-        this.flushOutboundMessages();
-      }
+    }
+    this.updateDefaultHighlightSession();
+    if (wasDefaultTarget && this.isTargetReady(undefined)) {
+      this.flushOutboundMessages();
     }
     // Last, so that subscribers observe the registry in its final state.
     if (targetWindow && wasRegistered && !this.isRegisteredWindow(targetWindow)) {
@@ -876,18 +917,29 @@ export class HostCommunication implements OnDestroy {
       return false;
     }
 
-    // Callers can run inside effects (GuestFrame's payload effect, this
-    // service's theme effect). Readiness must not become a dependency of
-    // those effects, or every frame's handshake would re-run them and re-send
-    // their messages. Only the fallback branch of isTargetReady reads a signal
-    // today; the untracked read keeps that from changing by accident.
-    if (!untracked(() => this.isTargetReady(target))) {
+    const targetWindow = this.resolveTargetWindow(target);
+    if (message.type === PreviewBridgeMessageType.HIGHLIGHT_COMPONENT) {
+      // Ephemeral highlight updates are never queued, never fall back to
+      // DefaultTarget.KEEP frames when untargeted, and only go to frames that
+      // completed RENDERER_READY with supportsHighlight (a subset of readyWindows).
+      if (
+        (!target && !this.hasExplicitDefaultTarget) ||
+        !targetWindow ||
+        !this.highlightCapableWindows.has(targetWindow)
+      ) {
+        return false;
+      }
+    } else if (!untracked(() => this.isTargetReady(target))) {
+      // Callers can run inside effects (GuestFrame's payload effect, this
+      // service's theme effect). Readiness must not become a dependency of
+      // those effects, or every frame's handshake would re-run them and re-send
+      // their messages. Only the fallback branch of isTargetReady reads a signal
+      // today; the untracked read keeps that from changing by accident.
       this.logger.info('Queueing outbound message; renderer is not yet ready.', message);
       this.outboundMessageBuffer.push({message, target});
       return true;
     }
 
-    const targetWindow = this.resolveTargetWindow(target);
     if (!targetWindow) return false;
 
     const expectedUrl = this.startupResolution.getResolvedRendererUrl();
@@ -980,11 +1032,13 @@ export class HostCommunication implements OnDestroy {
   ngOnDestroy(): void {
     this.outboundMessageBuffer.length = 0;
     this.isRendererReadySignal.set(false);
+    this.highlightSessionSignal.set(null);
     this.earlyMessageBuffer.length = 0;
     this.registeredIframes.clear();
     this.registeredWindows.clear();
     this.iframeWindows.clear();
     this.readyWindows.clear();
+    this.highlightCapableWindows.clear();
     this.iframeElement = null;
     this.iframeWindow = null;
     this.hasExplicitDefaultTarget = false;

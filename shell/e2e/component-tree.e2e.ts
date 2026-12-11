@@ -14,10 +14,25 @@
  * limitations under the License.
  */
 
+import {type Page} from '@playwright/test';
 import {expect, test} from './fixtures';
 import {previewFrame} from '../src/app/preview/testing/preview-frame-locators';
 import {RENDERER_URLS} from '../src/app/preview/testing/renderer-urls';
 import {getMonacoContent, resetStorageOnce} from './helpers';
+
+async function dockComponentTreeRight(page: Page): Promise<void> {
+  const tab = page.getByRole('tab', {name: 'Component Tree'});
+  await tab.click();
+  const panel = page.locator('a2ui-composer-component-tree');
+  await expect(panel).toBeVisible();
+  const box = await panel.boundingBox();
+  if (!box) {
+    throw new Error('Could not measure Component Tree panel');
+  }
+  await tab.dragTo(panel, {
+    targetPosition: {x: Math.round(box.width * 0.9), y: Math.round(box.height * 0.5)},
+  });
+}
 
 test.beforeEach(async ({page}) => {
   await resetStorageOnce(page, {
@@ -121,6 +136,64 @@ test.describe('Component Tree Panel', () => {
           }),
         ]),
       );
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('highlights the preview component on hover and focus and clears when unhovered or blurred', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.goto(`/?renderer=${RENDERER_URLS.angular}`);
+
+    const preview = previewFrame(page);
+    const searchButton = preview.getByRole('button', {name: 'Search Cars'});
+    await expect(searchButton).toBeVisible();
+
+    // Dock Component Tree beside Rendered A2UI Preview so both panels stay visible together.
+    await dockComponentTreeRight(page);
+    await expect(searchButton).toBeVisible();
+
+    // TODO: Remove this fallback once renderer hosts stamp data-a2ui-id on rendered components.
+    await searchButton.evaluate(button => {
+      if (document.querySelector('[data-a2ui-id="book_button"]')) return;
+      button.setAttribute('data-a2ui-id', 'book_button');
+    });
+
+    const bookButtonRow = page.getByRole('treeitem', {name: /#book_button\b/});
+    const overlays = preview.locator('[data-a2ui-inspector-overlay] > div');
+
+    await bookButtonRow.hover();
+    await expect(overlays).toHaveCount(1);
+    await expect(overlays.first()).toBeVisible();
+    await expect(overlays.first()).toContainText('Button #book_button');
+
+    await expect
+      .poll(async () => {
+        const [buttonBox, overlayBox] = await Promise.all([
+          searchButton.boundingBox(),
+          overlays.first().boundingBox(),
+        ]);
+        if (!buttonBox || !overlayBox) return Number.POSITIVE_INFINITY;
+        return Math.max(
+          Math.abs(overlayBox.x - buttonBox.x),
+          Math.abs(overlayBox.y - buttonBox.y),
+          Math.abs(overlayBox.width - buttonBox.width),
+          Math.abs(overlayBox.height - buttonBox.height),
+        );
+      })
+      .toBeLessThanOrEqual(4);
+
+    await page.getByRole('tab', {name: 'Component Tree'}).hover();
+    await expect(overlays).toHaveCount(0);
+
+    await bookButtonRow.focus();
+    await expect(overlays).toHaveCount(1);
+    await expect(overlays.first()).toBeVisible();
+    await expect(overlays.first()).toContainText('Button #book_button');
+
+    await bookButtonRow.blur();
+    await expect(overlays).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });

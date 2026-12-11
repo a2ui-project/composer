@@ -16,11 +16,13 @@
 
 import {TestKey} from '@angular/cdk/testing';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
-import {signal, WritableSignal} from '@angular/core';
+import {DOCUMENT, signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {type HighlightComponentPayload, PreviewBridgeMessageType} from 'a2ui-bridge';
 import {StateSync} from '../../chat/state-sync/state-sync';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
+import {HostCommunication} from '../../shell/host-communication/host-communication';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
 import {Catalog} from '../../storage/models/catalog-storage.model';
 import {formatJson} from '../../utils/json';
@@ -67,6 +69,14 @@ const SECONDARY_MODAL_MESSAGES = [
   },
 ];
 
+const surfaceDraft = (components: Array<Record<string, unknown>>) =>
+  formatJson([
+    {
+      version: '1.0',
+      createSurface: {surfaceId: 's', catalogId: 'primary-catalog', components},
+    },
+  ]);
+
 describe('ComponentTree', () => {
   let fixture: ComponentFixture<ComponentTree>;
   let harness: ComponentTreeHarness;
@@ -75,14 +85,18 @@ describe('ComponentTree', () => {
   let sessionResetNonce: WritableSignal<number>;
   let activeCatalog: WritableSignal<Catalog | null>;
   let mergedActiveCatalog: WritableSignal<Catalog | null>;
+  let highlightSession: WritableSignal<number | null>;
   let updateDraftSpy: ReturnType<typeof vi.fn>;
+  let sendMessageSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     activeDraft = signal(formatJson(SECONDARY_MODAL_MESSAGES));
     sessionResetNonce = signal(0);
     activeCatalog = signal<Catalog | null>(null);
     mergedActiveCatalog = signal<Catalog | null>(null);
+    highlightSession = signal<number | null>(1);
     updateDraftSpy = vi.fn((next: string) => activeDraft.set(next));
+    sendMessageSpy = vi.fn().mockReturnValue(true);
 
     await TestBed.configureTestingModule({
       imports: [ComponentTree],
@@ -100,6 +114,13 @@ describe('ComponentTree', () => {
           useValue: {
             activeCatalog,
             mergedActiveCatalog,
+          },
+        },
+        {
+          provide: HostCommunication,
+          useValue: {
+            highlightSession,
+            sendMessage: sendMessageSpy,
           },
         },
       ],
@@ -353,14 +374,6 @@ describe('ComponentTree', () => {
   });
 
   describe('selection and keyboard navigation', () => {
-    const surfaceDraft = (components: Array<Record<string, unknown>>) =>
-      formatJson([
-        {
-          version: '1.0',
-          createSurface: {surfaceId: 's', catalogId: 'primary-catalog', components},
-        },
-      ]);
-
     beforeEach(() => {
       activeCatalog.set(MERGED_CATALOG);
       fixture.detectChanges();
@@ -843,6 +856,450 @@ describe('ComponentTree', () => {
           {id: '#orphanB', expanded: null},
         ]);
       });
+    });
+  });
+
+  describe('preview highlighting', () => {
+    const highlightMessage = (payload: HighlightComponentPayload) => ({
+      type: PreviewBridgeMessageType.HIGHLIGHT_COMPONENT,
+      payload,
+    });
+    const CLEAR_HIGHLIGHT = highlightMessage({surfaceId: null, componentId: null});
+
+    beforeEach(() => {
+      activeCatalog.set(MERGED_CATALOG);
+      fixture.detectChanges();
+    });
+
+    it('does not send HIGHLIGHT_COMPONENT on initial render', () => {
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('highlights a component on hover and clears the highlight on mouseleave', async () => {
+      await harness.hoverRow('#open');
+
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'open', label: 'Text #open'}),
+      );
+
+      await harness.unhoverRow('#open');
+
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(CLEAR_HIGHLIGHT);
+    });
+
+    it('highlights a component on focus and clears the highlight on blur', async () => {
+      await harness.focusRow('#modal');
+
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'modal', label: 'Modal #modal'}),
+      );
+
+      await harness.blurRow('#modal');
+
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(CLEAR_HIGHLIGHT);
+    });
+
+    it('updates the highlight without clearing in between when navigating with arrow keys', async () => {
+      await harness.focusRow('#root');
+      sendMessageSpy.mockClear();
+
+      await harness.pressKeyOnRow('#root', TestKey.DOWN_ARROW);
+
+      expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'modal', label: 'Modal #modal'}),
+      );
+    });
+
+    it('moves the highlight to the newly focused row even when the pointer remains over a previously hovered row', async () => {
+      await harness.hoverRow('#root');
+      await harness.focusRow('#root');
+      sendMessageSpy.mockClear();
+
+      await harness.pressKeyOnRow('#root', TestKey.DOWN_ARROW);
+
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'modal', label: 'Modal #modal'}),
+      );
+    });
+
+    it('prioritizes hover over focus and restores focus highlight when hover ends', async () => {
+      await harness.focusRow('#root');
+      await harness.hoverRow('#open');
+
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'open', label: 'Text #open'}),
+      );
+
+      await harness.unhoverRow('#open');
+
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'root', label: 'Column #root'}),
+      );
+    });
+
+    it('clears the highlight instead of highlighting missing or cyclic nodes', async () => {
+      activeDraft.set(
+        surfaceDraft([
+          {id: 'root', component: 'Column', children: ['ghost', 'loop']},
+          {id: 'loop', component: 'Card', child: 'loop'},
+        ]),
+      );
+      fixture.detectChanges();
+
+      await harness.hoverRow('#ghost', 0, {x: 10, y: 10});
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+
+      await harness.focusRow('#root');
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'root', label: 'Column #root'}),
+      );
+
+      // Occurrence 1 is the cyclic child reference; occurrence 0 is the Card #loop definition.
+      await harness.hoverRow('#loop', 1, {x: 10, y: 40});
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(CLEAR_HIGHLIGHT);
+    });
+
+    it('clears the highlight when a highlighted node is collapsed and does not restore it on expand', async () => {
+      await harness.focusRow('#open');
+      sendMessageSpy.mockClear();
+
+      await harness.toggleRow('#modal');
+      expect(sendMessageSpy).toHaveBeenLastCalledWith(CLEAR_HIGHLIGHT);
+
+      sendMessageSpy.mockClear();
+      await harness.toggleRow('#modal');
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('clears an active highlight when the component is destroyed', async () => {
+      await harness.hoverRow('#open');
+      sendMessageSpy.mockClear();
+
+      fixture.destroy();
+
+      expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+    });
+
+    it('suppresses HIGHLIGHT_COMPONENT until the renderer supports highlighting', async () => {
+      highlightSession.set(null);
+      fixture.detectChanges();
+
+      await harness.hoverRow('#open');
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+
+      highlightSession.set(1);
+      fixture.detectChanges();
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'open', label: 'Text #open'}),
+      );
+    });
+
+    it('re-sends the active highlight after losing and regaining highlight support without emitting a clear', async () => {
+      await harness.hoverRow('#open');
+      sendMessageSpy.mockClear();
+
+      highlightSession.set(null);
+      fixture.detectChanges();
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+
+      highlightSession.set(2);
+      fixture.detectChanges();
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'open', label: 'Text #open'}),
+      );
+    });
+
+    it.each<number | null>([null, 2])(
+      'skips the destroy-time clear if highlightSession changes to %s before change detection runs',
+      async nextSession => {
+        await harness.hoverRow('#open');
+        sendMessageSpy.mockClear();
+
+        highlightSession.set(nextSession);
+        fixture.destroy();
+
+        expect(sendMessageSpy).not.toHaveBeenCalled();
+      },
+    );
+
+    it('re-sends an active highlight across a synchronous swap between highlight-capable sessions without sending an empty clear', async () => {
+      highlightSession.set(2);
+      fixture.detectChanges();
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+
+      await harness.hoverRow('#open');
+      sendMessageSpy.mockClear();
+
+      highlightSession.set(3);
+      fixture.detectChanges();
+      expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'open', label: 'Text #open'}),
+      );
+    });
+
+    it('does not send a destroy-time clear when the highlight send returned false', async () => {
+      sendMessageSpy.mockReturnValue(false);
+      await harness.hoverRow('#open');
+      expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+
+      sendMessageSpy.mockClear();
+      fixture.destroy();
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('clears active hover and focus highlights on clearHighlight and does not re-send on session bump', async () => {
+      await harness.focusRow('#open');
+      await harness.hoverRow('#body');
+      sendMessageSpy.mockClear();
+
+      fixture.componentInstance.clearHighlight();
+      fixture.detectChanges();
+      expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+
+      sendMessageSpy.mockClear();
+      highlightSession.set(2);
+      fixture.detectChanges();
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, Array<Record<string, unknown>>, string]>([
+      [
+        'blank component id',
+        [
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 's',
+              catalogId: 'primary-catalog',
+              components: [
+                {id: 'root', component: 'Column', children: [' ']},
+                {id: ' ', component: 'Text', text: 'Blank id'},
+              ],
+            },
+          },
+        ],
+        '#',
+      ],
+      [
+        'blank surface id',
+        [
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 's',
+              catalogId: 'primary-catalog',
+              components: [{id: 'root', component: 'Column'}],
+            },
+          },
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: ' ',
+              catalogId: 'primary-catalog',
+              components: [{id: 'orphan', component: 'Text', text: 'Blank surface'}],
+            },
+          },
+        ],
+        '#orphan',
+      ],
+    ])(
+      'clears the highlight instead of highlighting a node with a %s',
+      async (_caseName, messages, blankRowId) => {
+        activeDraft.set(formatJson(messages));
+        fixture.detectChanges();
+        await harness.focusRow('#root');
+        sendMessageSpy.mockClear();
+
+        await harness.hoverRow(blankRowId);
+
+        expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+        expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+      },
+    );
+
+    it.each<[string, string]>([
+      [
+        'component is removed from activeDraft',
+        surfaceDraft([{id: 'root', component: 'Column', children: []}]),
+      ],
+      [
+        'surface is removed from activeDraft',
+        formatJson([
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 'other',
+              catalogId: 'primary-catalog',
+              components: [{id: 'root', component: 'Column'}],
+            },
+          },
+        ]),
+      ],
+    ])('clears the highlight when a highlighted %s', async (_caseName, updatedDraft) => {
+      await harness.focusRow('#open');
+      await harness.hoverRow('#body');
+      sendMessageSpy.mockClear();
+
+      activeDraft.set(updatedDraft);
+      fixture.detectChanges();
+
+      expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+      expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+    });
+
+    it('ignores a stale mouseleave from an earlier row after hovering another row', async () => {
+      await harness.hoverRow('#open');
+      await harness.hoverRow('#body');
+      sendMessageSpy.mockClear();
+
+      await harness.unhoverRow('#open');
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('ignores a stale blur from an earlier row after focusing another row', async () => {
+      await harness.focusRow('#open');
+      await harness.focusRow('#body');
+      sendMessageSpy.mockClear();
+
+      await harness.blurRow('#open');
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('dismisses hover and focus highlights on document Escape without moving focus', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      await harness.focusRow('#open');
+      await harness.hoverRow('#body');
+      sendMessageSpy.mockClear();
+
+      const escapeEvent = new KeyboardEvent('keydown', {key: 'Escape', cancelable: true});
+      doc.dispatchEvent(escapeEvent);
+      fixture.detectChanges();
+
+      expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+      expect(sendMessageSpy).toHaveBeenCalledWith(CLEAR_HIGHLIGHT);
+      expect(await harness.getFocusedRowId()).toBe('#open');
+      expect(escapeEvent.defaultPrevented).toBe(false);
+    });
+
+    it('ignores non-Escape document keydown events while a highlight is active', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      await harness.hoverRow('#open');
+      sendMessageSpy.mockClear();
+
+      doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+      fixture.detectChanges();
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    const keydownListeners = (spy: {mock: {calls: ReadonlyArray<readonly unknown[]>}}) =>
+      spy.mock.calls.filter(([type]) => type === 'keydown').map(([, listener]) => listener);
+
+    it('keeps a single document keydown listener across highlight moves', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      const addSpy = vi.spyOn(doc, 'addEventListener');
+      const removeSpy = vi.spyOn(doc, 'removeEventListener');
+
+      await harness.hoverRow('#open');
+      await harness.hoverRow('#body');
+      await harness.focusRow('#modal');
+
+      expect(keydownListeners(addSpy)).toHaveLength(1);
+      expect(removeSpy.mock.calls.some(([type]) => type === 'keydown')).toBe(false);
+    });
+
+    it('removes the document keydown listener when cleared on Escape', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      const addSpy = vi.spyOn(doc, 'addEventListener');
+      const removeSpy = vi.spyOn(doc, 'removeEventListener');
+      await harness.hoverRow('#open');
+      const [registeredListener] = keydownListeners(addSpy);
+
+      doc.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+      fixture.detectChanges();
+
+      expect(registeredListener).toBeDefined();
+      expect(keydownListeners(removeSpy)).toEqual([registeredListener]);
+    });
+
+    it('removes the document keydown listener when destroyed while highlighted', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      const addSpy = vi.spyOn(doc, 'addEventListener');
+      const removeSpy = vi.spyOn(doc, 'removeEventListener');
+      await harness.hoverRow('#open');
+      const [registeredListener] = keydownListeners(addSpy);
+
+      fixture.destroy();
+
+      expect(registeredListener).toBeDefined();
+      expect(keydownListeners(removeSpy)).toEqual([registeredListener]);
+    });
+
+    it('does not attach a document keydown listener when highlightSession is null', async () => {
+      const doc = TestBed.inject(DOCUMENT);
+      highlightSession.set(null);
+      fixture.detectChanges();
+      const addSpy = vi.spyOn(doc, 'addEventListener');
+
+      await harness.hoverRow('#open');
+
+      expect(addSpy.mock.calls.some(([type]) => type === 'keydown')).toBe(false);
+    });
+
+    it('ignores mouseenter at the last mousemove position while a row is focused', async () => {
+      await harness.movePointer({x: 45, y: 82});
+      await harness.focusRow('#open');
+      sendMessageSpy.mockClear();
+
+      await harness.hoverRow('#body', 0, {x: 45, y: 82});
+
+      expect(sendMessageSpy).not.toHaveBeenCalled();
+    });
+
+    it('highlights a hovered row when the pointer moves across rows while a row is focused', async () => {
+      await harness.hoverRow('#root', 0, {x: 40, y: 80});
+      await harness.movePointer({x: 40, y: 80});
+      await harness.focusRow('#open');
+      sendMessageSpy.mockClear();
+
+      // Moving from one row to the next emits mouseleave and mouseenter at the same new coordinates.
+      await harness.unhoverRow('#root', 0, {x: 45, y: 82});
+      await harness.hoverRow('#body', 0, {x: 45, y: 82});
+
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'body', label: 'Text #body'}),
+      );
+    });
+
+    it('highlights a row at an unchanged pointer position when no row is focused', async () => {
+      await harness.movePointer({x: 40, y: 80});
+      sendMessageSpy.mockClear();
+
+      await harness.hoverRow('#body', 0, {x: 40, y: 80});
+
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'body', label: 'Text #body'}),
+      );
+    });
+
+    it('removes the host mousemove listener on destroy', () => {
+      const addSpy = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+      const localFixture = TestBed.createComponent(ComponentTree);
+      const hostEl = localFixture.nativeElement as HTMLElement;
+      const removeSpy = vi.spyOn(hostEl, 'removeEventListener');
+      const registeredListener = addSpy.mock.calls.find(
+        ([type], index) => type === 'mousemove' && addSpy.mock.contexts[index] === hostEl,
+      )?.[1];
+
+      localFixture.destroy();
+
+      expect(registeredListener).toBeTypeOf('function');
+      expect(removeSpy).toHaveBeenCalledWith('mousemove', registeredListener);
     });
   });
 });
