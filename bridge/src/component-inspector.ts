@@ -14,20 +14,20 @@
  * limitations under the License.
  */
 
-import type {HighlightComponentPayload} from './bridge-message';
-
 /**
  * DOM attribute holding the A2UI component id on the element hosting a
  * rendered A2UI component instance.
  *
- * Renderers opt into component highlighting by setting this attribute (and
- * {@link SURFACE_ID_ATTRIBUTE}) on the element wrapping each rendered A2UI
- * component.
+ * Renderers opt into component highlighting by setting this attribute on the
+ * element wrapping each rendered A2UI component.
  */
-export const COMPONENT_ID_ATTRIBUTE = 'data-a2ui-component-id';
+export const COMPONENT_ID_ATTRIBUTE = 'data-a2ui-id';
 
-/** DOM attribute holding the surface id on an A2UI component host element. */
-export const SURFACE_ID_ATTRIBUTE = 'data-a2ui-surface-id';
+/** Target component to outline in the active rendered surface. */
+export interface ComponentHighlightTarget {
+  readonly componentId: string | null;
+  readonly label?: string;
+}
 
 /** Attribute marking the inspector's own (highlight overlay) elements. */
 const OVERLAY_ATTRIBUTE = 'data-a2ui-inspector-overlay';
@@ -47,12 +47,13 @@ interface Rect {
  * message: outlines the rendered instances of a component on request.
  *
  * It is framework agnostic: rendered A2UI components are found in the DOM via
- * {@link COMPONENT_ID_ATTRIBUTE} / {@link SURFACE_ID_ATTRIBUTE}. Renderers that
- * do not mark their hosts simply match no elements.
+ * {@link COMPONENT_ID_ATTRIBUTE} after `PreviewBridge` verifies the requested
+ * surface matches the rendered surface. Renderers that do not mark their hosts
+ * simply match no elements.
  */
 export class ComponentInspector {
   private overlayContainer: HTMLElement | null = null;
-  private lastHighlight: HighlightComponentPayload | null = null;
+  private lastHighlight: ComponentHighlightTarget | null = null;
   private repositionListener?: () => void;
   private pendingRefreshFrame?: number;
   private readonly shadowScrollRoots = new Set<ShadowRoot>();
@@ -79,16 +80,19 @@ export class ComponentInspector {
   }
 
   /**
-   * Outlines every rendered instance of the payload's component, or clears
-   * the outline if it has no component.
+   * Outlines every rendered instance of the target component, or clears
+   * the outline if it has no component id. When `options.defer` is true,
+   * stores the target without querying the DOM so a later `refresh()` or
+   * `scheduleRefresh()` draws it after layout settles.
    */
-  highlight(payload: HighlightComponentPayload): void {
-    const {surfaceId, componentId, label} = payload;
-    if (!surfaceId?.trim() || !componentId?.trim()) {
+  highlight(target: ComponentHighlightTarget, options?: {defer?: boolean}): void {
+    const {componentId, label} = target;
+    if (!componentId?.trim()) {
       this.clearHighlight();
       return;
     }
-    this.lastHighlight = payload;
+    this.lastHighlight = target;
+    if (options?.defer) return;
     if (typeof document === 'undefined' || !document.body) {
       this.clearOverlays();
       return;
@@ -96,7 +100,7 @@ export class ComponentInspector {
     this.cancelScheduledRefresh();
 
     // Read all matching hosts and bounds before mutating overlay DOM to avoid layout thrashing.
-    const hosts = collectMatchingHosts(document.body, surfaceId, componentId);
+    const hosts = collectMatchingHosts(document.body, componentId);
     const rects = hosts.map(boundsOf).filter((rect): rect is Rect => rect !== null);
     const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
 
@@ -248,28 +252,26 @@ export class ComponentInspector {
 }
 
 /**
- * Collects elements matching `(surfaceId, componentId)` across `root` and any
- * nested open Shadow DOM trees, skipping the inspector's own overlay container.
+ * Collects elements matching `componentId` across `root` and any nested open
+ * Shadow DOM trees, skipping the inspector's own overlay container and nested
+ * elements carrying the same id inside an already-matched host.
  */
 function collectMatchingHosts(
   root: ParentNode,
-  surfaceId: string,
   componentId: string,
   out: Element[] = [],
 ): Element[] {
   for (let el = root.firstElementChild; el; el = el.nextElementSibling) {
     if (el.hasAttribute(OVERLAY_ATTRIBUTE)) continue;
-    if (
-      el.getAttribute(SURFACE_ID_ATTRIBUTE) === surfaceId &&
-      el.getAttribute(COMPONENT_ID_ATTRIBUTE) === componentId
-    ) {
+    if (el.getAttribute(COMPONENT_ID_ATTRIBUTE) === componentId) {
       out.push(el);
+      continue;
     }
     if (el.shadowRoot) {
-      collectMatchingHosts(el.shadowRoot, surfaceId, componentId, out);
+      collectMatchingHosts(el.shadowRoot, componentId, out);
     }
     if (el.firstElementChild) {
-      collectMatchingHosts(el, surfaceId, componentId, out);
+      collectMatchingHosts(el, componentId, out);
     }
   }
   return out;

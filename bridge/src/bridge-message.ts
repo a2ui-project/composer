@@ -138,8 +138,7 @@ export declare interface BridgeMessage {
   /**
    * Capability flag announced on RENDERER_READY when the bridge accepts HIGHLIGHT_COMPONENT.
    * Indicates bridge protocol support rather than a guarantee that the attached renderer stamps
-   * `data-a2ui-surface-id` / `data-a2ui-component-id` host attributes; unmatched components
-   * simply draw no overlay.
+   * `data-a2ui-id` host attributes; unmatched components simply draw no overlay.
    */
   supportsHighlight?: boolean;
   /** Extensible custom properties. */

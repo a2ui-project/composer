@@ -22,7 +22,6 @@ import {
   SurfaceInstance,
   RendererConfig,
   COMPONENT_ID_ATTRIBUTE,
-  SURFACE_ID_ATTRIBUTE,
   safeSerialize,
 } from './index';
 import {PreviewBridgeMessageType, ThemePreference} from './bridge-message';
@@ -4187,9 +4186,9 @@ describe('PreviewBridge Core API Runtime', () => {
     let hostChild: HTMLElement;
     let activeConnection: {unsubscribe(): void} | null = null;
 
-    function attachMockRenderer() {
+    function attachMockRenderer(processMessages = vi.fn()) {
       activeConnection = bridge.attachRenderer(
-        {processMessages: vi.fn()},
+        {processMessages},
         {
           surfaceGroup: {
             onSurfaceCreated: {subscribe: vi.fn().mockReturnValue({unsubscribe: vi.fn()})},
@@ -4210,6 +4209,26 @@ describe('PreviewBridge Core API Runtime', () => {
       );
     }
 
+    function createSurfacePayload(...surfaceIds: string[]) {
+      return surfaceIds.map(surfaceId => ({
+        version: 'v0.9',
+        createSurface: {
+          surfaceId,
+          catalogId: 'basic',
+          components: [{id: 'title', component: 'Text', text: 'Updated'}],
+        },
+      }));
+    }
+
+    function renderSurfaces(...surfaceIds: string[]): void {
+      vi.useFakeTimers();
+      dispatchParentMessage(
+        PreviewBridgeMessageType.RENDER_A2UI,
+        createSurfacePayload(...surfaceIds),
+      );
+      vi.runAllTimers();
+    }
+
     function overlays(): HTMLElement[] {
       return Array.from(
         document.querySelectorAll<HTMLElement>('[data-a2ui-inspector-overlay] > div'),
@@ -4218,7 +4237,6 @@ describe('PreviewBridge Core API Runtime', () => {
 
     beforeEach(() => {
       hostElement = document.createElement('a2ui-v09-component-host');
-      hostElement.setAttribute(SURFACE_ID_ATTRIBUTE, 's1');
       hostElement.setAttribute(COMPONENT_ID_ATTRIBUTE, 'title');
       hostChild = document.createElement('span');
       vi.spyOn(hostChild, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 24, 80, 20));
@@ -4249,6 +4267,7 @@ describe('PreviewBridge Core API Runtime', () => {
 
     it('outlines the matching component host with its label', () => {
       attachMockRenderer();
+      renderSurfaces('s1');
 
       dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
         surfaceId: 's1',
@@ -4262,6 +4281,7 @@ describe('PreviewBridge Core API Runtime', () => {
 
     it('ignores a non-string label instead of stringifying it', () => {
       attachMockRenderer();
+      renderSurfaces('s1');
 
       dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
         surfaceId: 's1',
@@ -4276,9 +4296,12 @@ describe('PreviewBridge Core API Runtime', () => {
     it.each<[string, unknown]>([
       ['null componentId', {surfaceId: 's1', componentId: null}],
       ['non-string surfaceId', {surfaceId: 123, componentId: 'title'}],
+      ['blank surfaceId', {surfaceId: '   ', componentId: 'title'}],
+      ['blank componentId', {surfaceId: 's1', componentId: '   '}],
       ['null payload', null],
     ])('clears the active highlight on %s', (_caseName, clearPayload) => {
       attachMockRenderer();
+      renderSurfaces('s1');
       dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
         surfaceId: 's1',
         componentId: 'title',
@@ -4300,6 +4323,7 @@ describe('PreviewBridge Core API Runtime', () => {
 
     it('ignores HIGHLIGHT_COMPONENT after the renderer detaches', () => {
       const conn = attachMockRenderer();
+      renderSurfaces('s1');
       conn.unsubscribe();
 
       dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
@@ -4310,9 +4334,44 @@ describe('PreviewBridge Core API Runtime', () => {
       expect(document.querySelector('[data-a2ui-inspector-overlay]')).toBeNull();
     });
 
-    it('repositions active highlights when surface dimensions change via SurfaceResizeObserver', () => {
-      vi.useFakeTimers();
+    it('waits to outline a requested highlight until its surface is rendered', () => {
       attachMockRenderer();
+
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+        label: 'Text #title',
+      });
+      expect(overlays()).toHaveLength(0);
+
+      renderSurfaces('s1');
+      expect(overlays()).toHaveLength(1);
+      expect(overlays()[0].textContent).toBe('Text #title');
+    });
+
+    it('matches only the rendered first surface in a multi-surface payload', () => {
+      attachMockRenderer();
+      renderSurfaces('s1', 's2');
+
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+        label: 'Text #title',
+      });
+      expect(overlays()).toHaveLength(1);
+
+      // s2 is in activeSurfaceIds, but only s1 was passed to onSurfaceReady and rendered.
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's2',
+        componentId: 'title',
+        label: 'Text #title',
+      });
+      expect(overlays()).toHaveLength(0);
+    });
+
+    it('repositions active highlights when surface dimensions change via SurfaceResizeObserver', () => {
+      attachMockRenderer();
+      renderSurfaces('s1');
       let currentRect = new DOMRect(12, 24, 80, 20);
       vi.spyOn(hostChild, 'getBoundingClientRect').mockImplementation(() => currentRect);
       // Non-empty body so SurfaceResizeObserver reports dimensions.
@@ -4330,8 +4389,8 @@ describe('PreviewBridge Core API Runtime', () => {
     });
 
     it('clears the highlight overlay on RENDER_A2UI reset', () => {
-      vi.useFakeTimers();
       attachMockRenderer();
+      renderSurfaces('s1');
       dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
         surfaceId: 's1',
         componentId: 'title',
@@ -4343,8 +4402,26 @@ describe('PreviewBridge Core API Runtime', () => {
       expect(overlays()).toHaveLength(0);
     });
 
+    it('clears the highlight when an incremental deleteSurface removes the rendered surface', () => {
+      attachMockRenderer();
+      renderSurfaces('s1');
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+      expect(overlays()).toHaveLength(1);
+
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, [
+        {version: 'v0.9', deleteSurface: {surfaceId: 's1'}},
+      ]);
+      vi.runAllTimers();
+
+      expect(overlays()).toHaveLength(0);
+    });
+
     it('removes the highlight overlay container when the renderer detaches', () => {
       const conn = attachMockRenderer();
+      renderSurfaces('s1');
       dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
         surfaceId: 's1',
         componentId: 'title',
@@ -4355,25 +4432,16 @@ describe('PreviewBridge Core API Runtime', () => {
       expect(document.querySelector('[data-a2ui-inspector-overlay]')).toBeNull();
     });
 
-    it('restores the active highlight after a two-step createSurface remount', () => {
-      vi.useFakeTimers();
+    it('restores the active highlight after a two-step createSurface remount of the same surface', () => {
       attachMockRenderer();
+      renderSurfaces('s1');
       dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
         surfaceId: 's1',
         componentId: 'title',
         label: 'Text #title',
       });
 
-      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, [
-        {
-          version: 'v0.9',
-          createSurface: {
-            surfaceId: 's1',
-            catalogId: 'basic',
-            components: [{id: 'title', component: 'Text', text: 'Updated'}],
-          },
-        },
-      ]);
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, createSurfacePayload('s1'));
 
       // Step 1 reset hides the stale overlay before the remount runs.
       expect(overlays()).toHaveLength(0);
@@ -4384,9 +4452,69 @@ describe('PreviewBridge Core API Runtime', () => {
       expect(overlays()[0].textContent).toBe('Text #title');
     });
 
-    it('coalesces post-render surface resize and highlight refresh into one overlay update', () => {
-      vi.useFakeTimers();
+    it('does not redraw overlays on resize before a two-step remount completes', () => {
       attachMockRenderer();
+      renderSurfaces('s1');
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+      expect(overlays()).toHaveLength(1);
+      // Run rAF synchronously to model an animation frame firing before Step 2's setTimeout(0).
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+        callback(0);
+        return 1;
+      });
+      try {
+        dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, createSurfacePayload('s1'));
+        window.dispatchEvent(new Event('resize'));
+
+        expect(overlays()).toHaveLength(0);
+      } finally {
+        rafSpy.mockRestore();
+      }
+      vi.runAllTimers();
+      expect(overlays()).toHaveLength(1);
+    });
+
+    it('does not re-apply the previous surface highlight when a remount renders a different surface', () => {
+      attachMockRenderer();
+      renderSurfaces('s1');
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+        label: 'Text #title',
+      });
+
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, createSurfacePayload('s2'));
+      vi.runAllTimers();
+
+      expect(overlays()).toHaveLength(0);
+    });
+
+    it('does not resurrect a paused highlight when a two-step createSurface remount fails', () => {
+      const processMessages = vi.fn();
+      attachMockRenderer(processMessages);
+      renderSurfaces('s1');
+      dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+        surfaceId: 's1',
+        componentId: 'title',
+      });
+      processMessages.mockImplementation((messages: A2uiMessage[]) => {
+        if (messages.some(message => 'createSurface' in message)) {
+          throw new Error('broken surface');
+        }
+      });
+
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, createSurfacePayload('s1'));
+      vi.runAllTimers();
+
+      expect(overlays()).toHaveLength(0);
+    });
+
+    it('coalesces post-render surface resize and highlight refresh into one overlay update', () => {
+      attachMockRenderer();
+      renderSurfaces('s1');
       const rectSpy = vi.spyOn(hostChild, 'getBoundingClientRect');
       // Non-empty body so SurfaceResizeObserver fires onResize during scheduleSurfaceResize.
       vi.spyOn(document.body, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
@@ -4396,16 +4524,7 @@ describe('PreviewBridge Core API Runtime', () => {
       });
       rectSpy.mockClear();
 
-      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, [
-        {
-          version: 'v0.9',
-          createSurface: {
-            surfaceId: 's1',
-            catalogId: 'basic',
-            components: [{id: 'title', component: 'Text', text: 'Updated'}],
-          },
-        },
-      ]);
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, createSurfacePayload('s1'));
       vi.runAllTimers();
 
       expect(rectSpy).toHaveBeenCalledTimes(1);

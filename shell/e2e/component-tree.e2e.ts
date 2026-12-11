@@ -154,12 +154,10 @@ test.describe('Component Tree Panel', () => {
     await dockComponentTreeRight(page);
     await expect(searchButton).toBeVisible();
 
-    // TODO: Remove this fallback once renderer hosts stamp data-a2ui-surface-id
-    // and data-a2ui-component-id on rendered components.
+    // TODO: Remove this fallback once renderer hosts stamp data-a2ui-id on rendered components.
     await searchButton.evaluate(button => {
-      if (document.querySelector('[data-a2ui-component-id="book_button"]')) return;
-      button.setAttribute('data-a2ui-surface-id', 'sample-surface');
-      button.setAttribute('data-a2ui-component-id', 'book_button');
+      if (document.querySelector('[data-a2ui-id="book_button"]')) return;
+      button.setAttribute('data-a2ui-id', 'book_button');
     });
 
     const bookButtonRow = page.getByRole('treeitem', {name: /#book_button\b/});

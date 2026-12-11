@@ -15,15 +15,10 @@
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {
-  COMPONENT_ID_ATTRIBUTE,
-  ComponentInspector,
-  SURFACE_ID_ATTRIBUTE,
-} from './component-inspector';
+import {COMPONENT_ID_ATTRIBUTE, ComponentInspector} from './component-inspector';
 
-function host(surfaceId: string, componentId: string, ...children: Element[]): HTMLElement {
+function host(componentId: string, ...children: Element[]): HTMLElement {
   const element = document.createElement('a2ui-host');
-  element.setAttribute(SURFACE_ID_ATTRIBUTE, surfaceId);
   element.setAttribute(COMPONENT_ID_ATTRIBUTE, componentId);
   element.append(...children);
   return element;
@@ -55,9 +50,9 @@ describe('ComponentInspector', () => {
   it('outlines and clears the instances of a component', () => {
     const text = document.createElement('my-text');
     vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 30, 40));
-    document.body.append(host('s1', 'root', text), host('s1', 'other'));
+    document.body.append(host('root', text), host('other'));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'root', label: 'Text #root'});
+    inspector.highlight({componentId: 'root', label: 'Text #root'});
 
     const [overlay, ...rest] = overlays();
     expect(rest).toHaveLength(0);
@@ -69,28 +64,39 @@ describe('ComponentInspector', () => {
     });
     expect(overlay.textContent).toBe('Text #root');
 
-    inspector.highlight({surfaceId: 's1', componentId: null});
+    inspector.highlight({componentId: null});
     expect(overlays()).toHaveLength(0);
   });
 
-  it('outlines every rendered instance of a component in the matching surface only', () => {
+  it('outlines every rendered instance of a component', () => {
     const itemA = document.createElement('my-text');
     const itemB = document.createElement('my-text');
-    const otherSurfaceItem = document.createElement('my-text');
+    const otherItem = document.createElement('my-text');
     vi.spyOn(itemA, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 20, 100, 24));
     vi.spyOn(itemB, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 50, 100, 24));
-    vi.spyOn(otherSurfaceItem, 'getBoundingClientRect').mockReturnValue(
-      new DOMRect(0, 80, 100, 24),
-    );
-    document.body.append(
-      host('s1', 'item', itemA),
-      host('s1', 'item', itemB),
-      host('s2', 'item', otherSurfaceItem),
-    );
+    vi.spyOn(otherItem, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 80, 100, 24));
+    document.body.append(host('item', itemA), host('item', itemB), host('other', otherItem));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+    inspector.highlight({componentId: 'item'});
 
     expect(overlays().map(el => el.style.top)).toEqual(['20px', '50px']);
+  });
+
+  it('does not draw duplicate overlays when a matched host wraps a descendant with the same id', () => {
+    const innerButton = document.createElement('button');
+    innerButton.setAttribute(COMPONENT_ID_ATTRIBUTE, 'submit');
+    vi.spyOn(innerButton, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 80, 32));
+    document.body.append(host('submit', innerButton));
+
+    inspector.highlight({componentId: 'submit', label: 'Button #submit'});
+
+    expect(overlays()).toHaveLength(1);
+    expect(overlayRect(overlays()[0])).toEqual({
+      left: '10px',
+      top: '20px',
+      width: '80px',
+      height: '32px',
+    });
   });
 
   it('computes the union bounding box of descendants for display: contents hosts', () => {
@@ -98,12 +104,12 @@ describe('ComponentInspector', () => {
     const second = document.createElement('span');
     vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 30, 10));
     vi.spyOn(second, 'getBoundingClientRect').mockReturnValue(new DOMRect(25, 35, 50, 15));
-    const hostEl = host('s1', 'group', first, second);
+    const hostEl = host('group', first, second);
     hostEl.style.display = 'contents';
     vi.spyOn(hostEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 0));
     document.body.append(hostEl);
 
-    inspector.highlight({surfaceId: 's1', componentId: 'group'});
+    inspector.highlight({componentId: 'group'});
 
     const [overlay] = overlays();
     // x: [10..40] U [25..75] = 65px wide; y: [20..30] U [35..50] = 30px tall.
@@ -120,10 +126,10 @@ describe('ComponentInspector', () => {
     const text = document.createElement('my-text');
     let currentRect = new DOMRect(10, 40, 30, 20);
     vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
-    document.body.append(host('s1', 'root', text));
+    document.body.append(host('root', text));
 
     inspector.start();
-    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    inspector.highlight({componentId: 'root'});
     expect(overlays()[0].style.top).toBe('40px');
 
     currentRect = new DOMRect(10, 15, 30, 20);
@@ -143,9 +149,9 @@ describe('ComponentInspector', () => {
   it('places the label above the overlay when there is top clearance', () => {
     const lowerItem = document.createElement('my-text');
     vi.spyOn(lowerItem, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 40, 120, 24));
-    document.body.append(host('s1', 'lower', lowerItem));
+    document.body.append(host('lower', lowerItem));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'lower', label: 'Text #lower'});
+    inspector.highlight({componentId: 'lower', label: 'Text #lower'});
 
     const label = overlays()[0].firstElementChild as HTMLElement;
     expect(label.style.bottom).toBe('100%');
@@ -155,9 +161,9 @@ describe('ComponentInspector', () => {
   it('places the label inside the top edge when the host is near the top of the viewport', () => {
     const topItem = document.createElement('my-text');
     vi.spyOn(topItem, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 4, 120, 24));
-    document.body.append(host('s1', 'top', topItem));
+    document.body.append(host('top', topItem));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'top', label: 'Column #top'});
+    inspector.highlight({componentId: 'top', label: 'Column #top'});
 
     const label = overlays()[0].firstElementChild as HTMLElement;
     expect(label.style.top).toBe('0px');
@@ -168,9 +174,9 @@ describe('ComponentInspector', () => {
     const text = document.createElement('my-text');
     let currentRect = new DOMRect(10, 40, 30, 20);
     vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
-    document.body.append(host('s1', 'root', text));
+    document.body.append(host('root', text));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'root', label: 'Text #root'});
+    inspector.highlight({componentId: 'root', label: 'Text #root'});
     expect(overlays()).toHaveLength(1);
 
     inspector.clearOverlays();
@@ -182,6 +188,25 @@ describe('ComponentInspector', () => {
     expect([overlays()[0].style.left, overlays()[0].style.top]).toEqual(['20px', '60px']);
   });
 
+  it('stores a highlight target without querying the DOM until refresh runs when deferred', () => {
+    const text = document.createElement('my-text');
+    const rectSpy = vi
+      .spyOn(text, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(10, 40, 30, 20));
+    document.body.append(host('root', text));
+
+    inspector.highlight({componentId: 'root', label: 'Text #root'}, {defer: true});
+
+    expect(rectSpy).not.toHaveBeenCalled();
+    expect(overlays()).toHaveLength(0);
+
+    inspector.refresh();
+
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+    expect(overlays()).toHaveLength(1);
+    expect(overlays()[0].textContent).toBe('Text #root');
+  });
+
   it('descends into a display: inline host wrapping a block child', () => {
     const cardHost = document.createElement('a2ui-v09-card');
     cardHost.style.display = 'inline';
@@ -191,9 +216,9 @@ describe('ComponentInspector', () => {
     cardBox.style.display = 'block';
     vi.spyOn(cardBox, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 24, 240, 120));
     cardHost.append(cardBox);
-    document.body.append(host('s1', 'card', cardHost));
+    document.body.append(host('card', cardHost));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'card'});
+    inspector.highlight({componentId: 'card'});
 
     expect(overlayRect(overlays()[0])).toEqual({
       left: '16px',
@@ -211,9 +236,9 @@ describe('ComponentInspector', () => {
     button.style.display = 'inline-block';
     vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 24, 100, 36));
     buttonHost.append(button);
-    document.body.append(host('s1', 'btn', buttonHost));
+    document.body.append(host('btn', buttonHost));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'btn'});
+    inspector.highlight({componentId: 'btn'});
 
     expect(overlayRect(overlays()[0])).toEqual({
       left: '20px',
@@ -226,9 +251,9 @@ describe('ComponentInspector', () => {
   it('marks the overlay container aria-hidden and out of document flow', () => {
     const text = document.createElement('my-text');
     vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 30, 40));
-    document.body.append(host('s1', 'root', text));
+    document.body.append(host('root', text));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'root', label: 'Text #root'});
+    inspector.highlight({componentId: 'root', label: 'Text #root'});
 
     const container = document.querySelector<HTMLElement>('[data-a2ui-inspector-overlay]')!;
     expect(container.getAttribute('aria-hidden')).toBe('true');
@@ -241,9 +266,9 @@ describe('ComponentInspector', () => {
     vi.spyOn(scrolledTall, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(10, -120, 300, 400),
     );
-    document.body.append(host('s1', 'tall', scrolledTall));
+    document.body.append(host('tall', scrolledTall));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'tall', label: 'Column #tall'});
+    inspector.highlight({componentId: 'tall', label: 'Column #tall'});
 
     const label = overlays()[0].firstElementChild as HTMLElement;
     expect(label.style.top).toBe('120px');
@@ -255,9 +280,9 @@ describe('ComponentInspector', () => {
     vi.spyOn(rightSide, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(window.innerWidth - 60, 40, 48, 32),
     );
-    document.body.append(host('s1', 'right', rightSide));
+    document.body.append(host('right', rightSide));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'right', label: 'Button #right'});
+    inspector.highlight({componentId: 'right', label: 'Button #right'});
 
     const label = overlays()[0].firstElementChild as HTMLElement;
     expect(label.style.right).toBe('-2px');
@@ -269,9 +294,9 @@ describe('ComponentInspector', () => {
     const text = document.createElement('my-text');
     vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 30, 40));
     vi.spyOn(window, 'getComputedStyle').mockReturnValue(null as unknown as CSSStyleDeclaration);
-    document.body.append(host('s1', 'root', text));
+    document.body.append(host('root', text));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    inspector.highlight({componentId: 'root'});
 
     expect(overlayRect(overlays()[0])).toEqual({
       left: '10px',
@@ -288,11 +313,11 @@ describe('ComponentInspector', () => {
     const surfaceShadow = surfaceEl.attachShadow({mode: 'open'});
     const button = document.createElement('button');
     vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(14, 28, 90, 32));
-    surfaceShadow.append(host('s1', 'btn', button));
+    surfaceShadow.append(host('btn', button));
     appShadow.append(surfaceEl);
     document.body.append(appRoot);
 
-    inspector.highlight({surfaceId: 's1', componentId: 'btn', label: 'Button #btn'});
+    inspector.highlight({componentId: 'btn', label: 'Button #btn'});
 
     const [overlay] = overlays();
     expect(overlayRect(overlay)).toEqual({
@@ -305,7 +330,7 @@ describe('ComponentInspector', () => {
   });
 
   it('computes bounds from shadowRoot children for display: contents shadow hosts', () => {
-    const hostEl = host('s1', 'card');
+    const hostEl = host('card');
     hostEl.style.display = 'contents';
     vi.spyOn(hostEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 0));
     const shadow = hostEl.attachShadow({mode: 'open'});
@@ -314,7 +339,7 @@ describe('ComponentInspector', () => {
     shadow.append(content);
     document.body.append(hostEl);
 
-    inspector.highlight({surfaceId: 's1', componentId: 'card'});
+    inspector.highlight({componentId: 'card'});
 
     expect(overlayRect(overlays()[0])).toEqual({
       left: '12px',
@@ -332,11 +357,11 @@ describe('ComponentInspector', () => {
     const item = document.createElement('my-text');
     let currentRect = new DOMRect(10, 60, 100, 24);
     vi.spyOn(item, 'getBoundingClientRect').mockImplementation(() => currentRect);
-    scroller.append(host('s1', 'item', item));
+    scroller.append(host('item', item));
     appShadow.append(scroller);
     document.body.append(appRoot);
     inspector.start();
-    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+    inspector.highlight({componentId: 'item'});
 
     currentRect = new DOMRect(10, 22, 100, 24);
     // Element scroll events are non-composed and do not cross shadow boundaries to window.
@@ -351,10 +376,10 @@ describe('ComponentInspector', () => {
     const appShadow = appRoot.attachShadow({mode: 'open'});
     const item = document.createElement('my-text');
     vi.spyOn(item, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 60, 100, 24));
-    appShadow.append(host('s1', 'item', item));
+    appShadow.append(host('item', item));
     document.body.append(appRoot);
     inspector.start();
-    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+    inspector.highlight({componentId: 'item'});
     const removeListenerSpy = vi.spyOn(appShadow, 'removeEventListener');
 
     inspector.stop();
@@ -373,11 +398,11 @@ describe('ComponentInspector', () => {
     const item = document.createElement('my-text');
     let currentRect = new DOMRect(10, 60, 100, 24);
     vi.spyOn(item, 'getBoundingClientRect').mockImplementation(() => currentRect);
-    card.append(host('s1', 'item', item));
+    card.append(host('item', item));
     document.body.append(card);
 
     inspector.start();
-    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+    inspector.highlight({componentId: 'item'});
     expect(overlays()[0].style.top).toBe('60px');
 
     currentRect = new DOMRect(10, 18, 100, 24);
@@ -392,10 +417,10 @@ describe('ComponentInspector', () => {
     const text = document.createElement('my-text');
     let currentRect = new DOMRect(10, 40, 30, 20);
     const rectSpy = vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
-    document.body.append(host('s1', 'root', text));
+    document.body.append(host('root', text));
 
     inspector.start();
-    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    inspector.highlight({componentId: 'root'});
     rectSpy.mockClear();
 
     currentRect = new DOMRect(10, 20, 30, 20);
@@ -415,10 +440,10 @@ describe('ComponentInspector', () => {
     const rectSpy = vi
       .spyOn(text, 'getBoundingClientRect')
       .mockReturnValue(new DOMRect(10, 40, 30, 20));
-    document.body.append(host('s1', 'root', text));
+    document.body.append(host('root', text));
 
     inspector.start();
-    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    inspector.highlight({componentId: 'root'});
     rectSpy.mockClear();
 
     window.dispatchEvent(new Event('scroll'));
@@ -441,9 +466,9 @@ describe('ComponentInspector', () => {
       overlayCountsDuringReads.push(overlays().length);
       return new DOMRect(0, 50, 100, 24);
     });
-    document.body.append(host('s1', 'item', itemA), host('s1', 'item', itemB));
+    document.body.append(host('item', itemA), host('item', itemB));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'item'});
+    inspector.highlight({componentId: 'item'});
     expect(overlayCountsDuringReads).toEqual([0, 0]);
     expect(overlays()).toHaveLength(2);
 
@@ -457,9 +482,9 @@ describe('ComponentInspector', () => {
   it('mounts overlays on documentElement with isolated styles, truncation, and forced-colors border', () => {
     const text = document.createElement('my-text');
     vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 40, 120, 24));
-    document.body.append(host('s1', 'root', text));
+    document.body.append(host('root', text));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'root', label: 'Text #root'});
+    inspector.highlight({componentId: 'root', label: 'Text #root'});
 
     const container = document.querySelector<HTMLElement>('[data-a2ui-inspector-overlay]')!;
     const [overlay] = overlays();
@@ -481,9 +506,9 @@ describe('ComponentInspector', () => {
   it('pins the label to the viewport top when only a thin bottom slice of the host is visible', () => {
     const scrolled = document.createElement('div');
     vi.spyOn(scrolled, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, -120, 300, 128));
-    document.body.append(host('s1', 'sliver', scrolled));
+    document.body.append(host('sliver', scrolled));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'sliver', label: 'Column #sliver'});
+    inspector.highlight({componentId: 'sliver', label: 'Column #sliver'});
 
     const label = overlays()[0].firstElementChild as HTMLElement;
     expect(label.style.top).toBe('120px');
@@ -492,9 +517,9 @@ describe('ComponentInspector', () => {
   it('does not pin the label into view when the host is scrolled completely above the viewport', () => {
     const offscreen = document.createElement('div');
     vi.spyOn(offscreen, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, -120, 300, 100));
-    document.body.append(host('s1', 'offscreen', offscreen));
+    document.body.append(host('offscreen', offscreen));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'offscreen', label: 'Column #offscreen'});
+    inspector.highlight({componentId: 'offscreen', label: 'Column #offscreen'});
 
     const label = overlays()[0].firstElementChild as HTMLElement;
     expect(label.style.top).toBe('0px');
@@ -508,28 +533,24 @@ describe('ComponentInspector', () => {
     hiddenChild.style.display = 'none';
     vi.spyOn(hiddenChild, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 100, 40));
     inlineHost.append(hiddenChild);
-    document.body.append(host('s1', 'empty', inlineHost));
+    document.body.append(host('empty', inlineHost));
 
-    inspector.highlight({surfaceId: 's1', componentId: 'empty', label: 'Row #empty'});
+    inspector.highlight({componentId: 'empty', label: 'Row #empty'});
 
     expect(overlays()).toHaveLength(0);
   });
 
-  it.each<[string, string]>([
-    ['', ''],
-    ['   ', 'root'],
-    ['s1', '   '],
-  ])(
-    'clears the active highlight and skips scroll refreshes for blank ids (%j, %j)',
-    (surfaceId, componentId) => {
+  it.each(['', '   '])(
+    'clears the active highlight and skips scroll refreshes for blank component id %j',
+    componentId => {
       const text = document.createElement('my-text');
       vi.spyOn(text, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 30, 40));
-      document.body.append(host('s1', 'root', text));
+      document.body.append(host('root', text));
       inspector.start();
-      inspector.highlight({surfaceId: 's1', componentId: 'root'});
+      inspector.highlight({componentId: 'root'});
       const rafSpy = vi.spyOn(window, 'requestAnimationFrame');
 
-      inspector.highlight({surfaceId, componentId});
+      inspector.highlight({componentId});
       window.dispatchEvent(new Event('scroll'));
 
       expect(overlays()).toHaveLength(0);
@@ -543,10 +564,10 @@ describe('ComponentInspector', () => {
     const text = document.createElement('my-text');
     let currentRect = new DOMRect(10, 40, 30, 20);
     vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
-    scroller.append(host('s1', 'root', text));
+    scroller.append(host('root', text));
     document.body.append(scroller);
     inspector.start();
-    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    inspector.highlight({componentId: 'root'});
     const initialTop = overlays()[0].style.top;
 
     currentRect = new DOMRect(10, 15, 30, 20);
@@ -564,11 +585,11 @@ describe('ComponentInspector', () => {
     const text = document.createElement('my-text');
     let currentRect = new DOMRect(10, 40, 30, 20);
     vi.spyOn(text, 'getBoundingClientRect').mockImplementation(() => currentRect);
-    scroller.append(host('s1', 'root', text));
+    scroller.append(host('root', text));
     document.body.append(scroller);
     inspector.start();
     inspector.stop();
-    inspector.highlight({surfaceId: 's1', componentId: 'root'});
+    inspector.highlight({componentId: 'root'});
 
     currentRect = new DOMRect(25, 15, 50, 20);
     scroller.dispatchEvent(new Event('scroll', {bubbles: false}));
