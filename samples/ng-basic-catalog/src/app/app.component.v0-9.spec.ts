@@ -46,8 +46,6 @@ vi.mock('a2ui-bridge', () => ({
   },
   ERROR_OVERLAY_DEBOUNCE_MS: 350,
   MCP_FUNCTIONS_CATALOG_ID: 'https://a2ui.org/composer/v1_0/catalogs/mcp-functions/catalog.json',
-  isV1ProtocolVersion: (v: unknown) =>
-    typeof v === 'string' && (v.trim().startsWith('1.') || v.trim().startsWith('v1.')),
   createMcpFunctionsCatalog: () => ({
     id: 'https://a2ui.org/composer/v1_0/catalogs/mcp-functions/catalog.json',
     protocolVersion: '1.0',
@@ -213,7 +211,7 @@ describe('AppComponent dual-version native Angular v0.9 & v1.0', () => {
     expect('tagName' in entries.get('Text')!).toBe(true);
   });
 
-  it('registers all four catalogs with useUniversalComponents enabled for v1.0 coexistence', () => {
+  it('registers all four catalogs for v0.9 and v1.0 coexistence', () => {
     const config = TestBed.inject(A2UI_RENDERER_CONFIG);
     const catalogs = config.catalogs as Array<{id?: string; protocolVersion?: string}>;
     expect(catalogs.map(c => c.id)).toEqual([
