@@ -36,8 +36,6 @@ vi.mock('a2ui-bridge', () => ({
   },
   ERROR_OVERLAY_DEBOUNCE_MS: 350,
   MCP_FUNCTIONS_CATALOG_ID: 'https://a2ui.org/composer/v1_0/catalogs/mcp-functions/catalog.json',
-  isV1ProtocolVersion: (v: unknown) =>
-    typeof v === 'string' && (v.trim().startsWith('1.') || v.trim().startsWith('v1.')),
   createMcpFunctionsCatalog: () => ({
     id: 'https://a2ui.org/composer/v1_0/catalogs/mcp-functions/catalog.json',
     protocolVersion: '1.0',
