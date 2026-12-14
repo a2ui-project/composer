@@ -14,21 +14,21 @@
  * limitations under the License.
  */
 
-import {stripPrototypePollutionKeys} from '../../shell/cross-frame-validator/wire-version-validator';
+import {stripPrototypePollutionKeys} from 'a2ui-bridge';
 import type {CatalogComponentSchema} from '../../storage/models/catalog-storage.model';
 
 /**
  * Common typo and synonym mappings across A2UI catalogs.
  */
-export const SYNONYM_MAP: Readonly<Record<string, string>> = {
-  textbox: 'textfield',
-  textinput: 'textfield',
-  rowlayout: 'row',
-  columnlayout: 'column',
-  choice: 'choicepicker',
-  datepicker: 'datetimeinput',
-  datetimepicker: 'datetimeinput',
-};
+export const SYNONYM_MAP: Readonly<Record<string, string>> = Object.assign(Object.create(null), {
+  ['textbox']: 'textfield',
+  ['textinput']: 'textfield',
+  ['rowlayout']: 'row',
+  ['columnlayout']: 'column',
+  ['choice']: 'choicepicker',
+  ['datepicker']: 'datetimeinput',
+  ['datetimepicker']: 'datetimeinput',
+}) as Readonly<Record<string, string>>;
 
 /**
  * Constructs a normalized lookup map (lowercase without non-alpha characters)
@@ -40,7 +40,7 @@ export const SYNONYM_MAP: Readonly<Record<string, string>> = {
 export function buildComponentHealMap(
   componentsObj?: Record<string, unknown> | {[key: string]: CatalogComponentSchema},
 ): Record<string, string> {
-  const componentHealMap: Record<string, string> = {};
+  const componentHealMap: Record<string, string> = Object.create(null) as Record<string, string>;
   if (componentsObj) {
     for (const key of Object.keys(componentsObj)) {
       const normalizedKey = key.toLowerCase().replace(/[^a-z]/g, '');
@@ -95,19 +95,19 @@ export function healComponentInstance(
   let targetType = compType;
 
   if (componentsObj) {
-    if (!componentsObj[compType]) {
+    if (!Object.hasOwn(componentsObj, compType)) {
       const healMap = componentHealMap ?? buildComponentHealMap(componentsObj);
       const normalized = compType.toLowerCase().replace(/[^a-z]/g, '');
-      let healedType = healMap[normalized];
+      let healedType = Object.hasOwn(healMap, normalized) ? healMap[normalized] : undefined;
 
-      if (!healedType) {
+      if (!healedType && Object.hasOwn(SYNONYM_MAP, normalized)) {
         const synonymTarget = SYNONYM_MAP[normalized];
-        if (synonymTarget) {
+        if (synonymTarget && Object.hasOwn(healMap, synonymTarget)) {
           healedType = healMap[synonymTarget];
         }
       }
 
-      if (healedType && componentsObj[healedType]) {
+      if (healedType && Object.hasOwn(componentsObj, healedType)) {
         healed = true;
         targetType = healedType;
       } else {

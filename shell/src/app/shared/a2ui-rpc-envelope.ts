@@ -55,6 +55,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * Reads and deletes a wire property using bracket notation rather than object
+ * rest-destructuring so Closure Compiler does not rename unquoted wire keys.
+ */
+function takeWireProp(obj: Record<string, unknown>, key: string): unknown {
+  const value = obj[key];
+  delete obj[key];
+  return value;
+}
+
+/**
  * Normalizes legacy A2UI v1.0 RPC envelope aliases and shorthands:
  * - Promotes `callAgentFunctionResponse` to `agentFunctionResponse` and omits the legacy key.
  * - Maps `agentFunctionResponse.result` to `value` when `value`/`error` are absent, and omits `result`.
@@ -64,12 +74,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export function normalizeV10RpcEnvelopeItem<T extends RenderA2uiItem | Record<string, unknown>>(
   item: T,
 ): T {
-  let normalized: Record<string, unknown> = {...(item as Record<string, unknown>)};
+  const normalized: Record<string, unknown> = {...(item as Record<string, unknown>)};
 
   if ('callAgentFunctionResponse' in normalized) {
-    const legacyResp = normalized['callAgentFunctionResponse'];
-    const {callAgentFunctionResponse: _omitted, ...rest} = normalized;
-    normalized = rest;
+    const legacyResp = takeWireProp(normalized, 'callAgentFunctionResponse');
     if (normalized['agentFunctionResponse'] === undefined && legacyResp !== undefined) {
       normalized['agentFunctionResponse'] = legacyResp;
     }
@@ -78,7 +86,8 @@ export function normalizeV10RpcEnvelopeItem<T extends RenderA2uiItem | Record<st
   if (isPlainObject(normalized['agentFunctionResponse'])) {
     const resp = normalized['agentFunctionResponse'];
     if ('result' in resp) {
-      const {result, ...respRest} = resp;
+      const respRest: Record<string, unknown> = {...resp};
+      const result = takeWireProp(respRest, 'result');
       if (respRest['value'] === undefined && respRest['error'] === undefined) {
         respRest['value'] = result;
       }
@@ -89,7 +98,10 @@ export function normalizeV10RpcEnvelopeItem<T extends RenderA2uiItem | Record<st
   if (isPlainObject(normalized['callRendererFunction'])) {
     const crf = normalized['callRendererFunction'];
     if (crf['call'] !== undefined && !isPlainObject(crf['callFunction'])) {
-      const {call, args, catalogId, ...crfRest} = crf;
+      const crfRest: Record<string, unknown> = {...crf};
+      const call = takeWireProp(crfRest, 'call');
+      const args = takeWireProp(crfRest, 'args');
+      const catalogId = takeWireProp(crfRest, 'catalogId');
       const callFunction: Record<string, unknown> = {
         ['@call']: String(call),
       };
@@ -99,24 +111,20 @@ export function normalizeV10RpcEnvelopeItem<T extends RenderA2uiItem | Record<st
       if (catalogId !== undefined) {
         callFunction['catalogId'] = catalogId;
       }
-      normalized['callRendererFunction'] = {
-        ...crfRest,
-        callFunction,
-      };
+      crfRest['callFunction'] = callFunction;
+      normalized['callRendererFunction'] = crfRest;
     } else if (isPlainObject(crf['callFunction'])) {
-      const {catalogId, ...crfRest} = crf;
-      const cf = {...crf['callFunction']};
+      const crfRest: Record<string, unknown> = {...crf};
+      const catalogId = takeWireProp(crfRest, 'catalogId');
+      const cf: Record<string, unknown> = {...crf['callFunction']};
       if (cf['call'] !== undefined && !cf['@call']) {
-        cf['@call'] = String(cf['call']);
-        delete cf['call'];
+        cf['@call'] = String(takeWireProp(cf, 'call'));
       }
       if (catalogId !== undefined && cf['catalogId'] === undefined) {
         cf['catalogId'] = catalogId;
       }
-      normalized['callRendererFunction'] = {
-        ...crfRest,
-        callFunction: cf,
-      };
+      crfRest['callFunction'] = cf;
+      normalized['callRendererFunction'] = crfRest;
     }
   }
 

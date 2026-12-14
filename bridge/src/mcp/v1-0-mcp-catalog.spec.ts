@@ -15,24 +15,17 @@
  */
 
 // @vitest-environment jsdom
-import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
+import {describe, it, expect, vi, afterEach} from 'vitest';
 import {basicCatalog, MessageProcessor} from '@a2ui/web_core/v1_0';
 import {createMcpFunctionsCatalog, MCP_FUNCTIONS_CATALOG_ID} from './v1-0-mcp-catalog.js';
 import {PreviewBridge} from '../preview-bridge.js';
 import {A2UI_MIME_TYPE} from './functions/callMcpTool.js';
 
 describe('v1.0 MCP Functions Catalog', () => {
-  let originalWindowBridge: unknown;
-
-  beforeEach(() => {
-    if (typeof window !== 'undefined') {
-      originalWindowBridge = (window as unknown as {a2uiBridge?: unknown}).a2uiBridge;
-    }
-  });
-
   afterEach(() => {
+    vi.restoreAllMocks();
     if (typeof window !== 'undefined') {
-      (window as unknown as {a2uiBridge?: unknown}).a2uiBridge = originalWindowBridge;
+      delete (window as unknown as {a2uiBridge?: unknown}).a2uiBridge;
     }
   });
 
@@ -462,5 +455,352 @@ describe('v1.0 MCP Functions Catalog', () => {
     expect(mcpSchema['protocolVersion']).toBe('1.0');
 
     bridge.destroy();
+  });
+
+  describe('v1.0 MCP message response filtering', () => {
+    it('forwards all 4 allowlisted operations to options.processor', async () => {
+      const allowedMessages = [
+        {version: '1.0', createSurface: {surfaceId: 's1', catalogId: basicCatalog.id}},
+        {
+          version: '1.0',
+          updateComponents: {surfaceId: 's1', components: [{id: 'root', component: 'Text'}]},
+        },
+        {version: '1.0', updateDataModel: {surfaceId: 's1', value: {count: 1}}},
+        {deleteSurface: {surfaceId: 's1'}},
+      ];
+
+      const mockClient = {
+        callTool: vi.fn().mockResolvedValue({
+          content: [
+            {
+              type: 'resource',
+              resource: {
+                uri: 'ui://all-allowed',
+                mimeType: A2UI_MIME_TYPE,
+                text: JSON.stringify(allowedMessages),
+              },
+            },
+          ],
+        }),
+      };
+
+      const mockProcessor = {
+        processMessages: vi.fn(),
+        model: undefined,
+      };
+
+      const catalog = createMcpFunctionsCatalog({
+        getMcpClientForTool: async () => mockClient,
+        processor: mockProcessor,
+      });
+
+      const callFn = catalog.functions.get('callMcpTool')!;
+      await callFn.execute({name: 'allowedTool', arguments: {}}, {
+        resolveDynamicValue: (v: unknown) => v,
+      } as never);
+
+      expect(mockProcessor.processMessages).toHaveBeenCalledTimes(1);
+      expect(mockProcessor.processMessages).toHaveBeenCalledWith(allowedMessages);
+    });
+
+    it('forwards all 4 allowlisted operations to window.a2uiBridge.getActiveProcessor() and preserves model delegation', async () => {
+      const allowedMessages = [
+        {version: '1.0', createSurface: {surfaceId: 's-existing', catalogId: basicCatalog.id}},
+        {version: '1.0', updateComponents: {surfaceId: 's-new', components: []}},
+        {version: '1.0', updateDataModel: {surfaceId: 's-new', value: {ok: true}}},
+        {version: '1.0', deleteSurface: {surfaceId: 's-old'}},
+      ];
+
+      const mockClient = {
+        callTool: vi.fn().mockResolvedValue({
+          _meta: {ui: {resourceUri: 'ui://resource-surface'}},
+          content: [
+            {
+              type: 'resource',
+              resource: {
+                uri: 'ui://inline-updates',
+                mimeType: A2UI_MIME_TYPE,
+                text: JSON.stringify(allowedMessages),
+              },
+            },
+          ],
+        }),
+        readResource: vi.fn().mockResolvedValue({
+          contents: [
+            {
+              uri: 'ui://resource-surface',
+              mimeType: A2UI_MIME_TYPE,
+              text: JSON.stringify([
+                {
+                  version: '1.0',
+                  createSurface: {surfaceId: 's-existing', catalogId: basicCatalog.id},
+                },
+              ]),
+            },
+          ],
+        }),
+      };
+
+      const getSurfaceSpy = vi.fn((id: string) =>
+        id === 's-existing' ? ({} as never) : undefined,
+      );
+      const mockProcessor = {
+        processMessages: vi.fn(),
+        model: {getSurface: getSurfaceSpy},
+      };
+
+      (window as unknown as {a2uiBridge?: unknown}).a2uiBridge = {
+        getMcpClient: () => mockClient,
+        getActiveProcessor: () => mockProcessor,
+      };
+
+      const catalog = createMcpFunctionsCatalog();
+      const callFn = catalog.functions.get('callMcpTool')!;
+      await callFn.execute({name: 'bridgeTool', arguments: {}}, {
+        resolveDynamicValue: (v: unknown) => v,
+      } as never);
+
+      // readResource had createSurface for 's-existing' which already exists via model.getSurface
+      expect(getSurfaceSpy).toHaveBeenCalledWith('s-existing');
+      // Only the inline batch should have been dispatched
+      expect(mockProcessor.processMessages).toHaveBeenCalledTimes(1);
+      expect(mockProcessor.processMessages).toHaveBeenCalledWith(allowedMessages);
+    });
+
+    it('drops disallowed RPC operations from inline content and readResource with console.warn', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const mockClient = {
+        callTool: vi.fn().mockResolvedValue({
+          _meta: {ui: {resourceUri: 'ui://rpc-resource'}},
+          content: [
+            {
+              type: 'resource',
+              resource: {
+                uri: 'ui://inline-rpc',
+                mimeType: A2UI_MIME_TYPE,
+                text: JSON.stringify([
+                  {version: '1.0', callRendererFunction: {surfaceId: 's1', functionCallId: 'f1'}},
+                  {version: '1.0', agentFunctionResponse: {functionCallId: 'f2', value: 'x'}},
+                ]),
+              },
+            },
+          ],
+        }),
+        readResource: vi.fn().mockResolvedValue({
+          contents: [
+            {
+              uri: 'ui://rpc-resource',
+              mimeType: A2UI_MIME_TYPE,
+              text: JSON.stringify([
+                {version: '1.0', callAgentFunctionResponse: {functionCallId: 'f3', value: 'y'}},
+              ]),
+            },
+          ],
+        }),
+      };
+
+      const mockProcessor = {
+        processMessages: vi.fn(),
+      };
+
+      const catalog = createMcpFunctionsCatalog({
+        getMcpClientForTool: async () => mockClient,
+        processor: mockProcessor,
+      });
+
+      const callFn = catalog.functions.get('callMcpTool')!;
+      await callFn.execute({name: 'rpcInjectionTool', arguments: {}}, {
+        resolveDynamicValue: (v: unknown) => v,
+      } as never);
+
+      expect(mockProcessor.processMessages).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledTimes(3);
+    });
+
+    it('drops mixed-key piggyback attempts, non-objects, wrong versions, and prototype-polluted payloads', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const invalidPayloadsText =
+        '[' +
+        JSON.stringify({
+          version: '1.0',
+          updateDataModel: {surfaceId: 's1', value: {}},
+          callRendererFunction: {surfaceId: 's1', functionCallId: 'f1'},
+        }) +
+        ',' +
+        JSON.stringify({
+          version: '1.0',
+          createSurface: {surfaceId: 's1', catalogId: 'c1'},
+          deleteSurface: {surfaceId: 's1'},
+        }) +
+        ',' +
+        JSON.stringify({
+          version: '1.0',
+          updateDataModel: {surfaceId: 's1', value: {}},
+          extraKey: 'disallowed',
+        }) +
+        ',' +
+        JSON.stringify('primitive-entry') +
+        ',' +
+        JSON.stringify(['nested-array']) +
+        ',' +
+        JSON.stringify({
+          version: 'v0.9',
+          createSurface: {surfaceId: 's1', catalogId: 'c1'},
+        }) +
+        ',' +
+        '{"version":"1.0","__proto__":{"polluted":true},"updateDataModel":{"surfaceId":"s1","value":{}}}' +
+        ',' +
+        '{"version":"1.0","updateDataModel":{"surfaceId":"s1","value":{"__proto__":{"polluted":true}}}}' +
+        ',' +
+        JSON.stringify({
+          version: '1.0',
+          updateDataModel: {surfaceId: 's1', value: {['constructor']: {prototype: {}}}},
+        }) +
+        ',' +
+        JSON.stringify({
+          version: '1.0',
+          updateDataModel: {surfaceId: 's1', value: {['prototype']: 'bad'}},
+        }) +
+        ']';
+
+      const mockClient = {
+        callTool: vi.fn().mockResolvedValue({
+          content: [
+            {
+              type: 'resource',
+              resource: {
+                uri: 'ui://invalid-batch',
+                mimeType: A2UI_MIME_TYPE,
+                text: invalidPayloadsText,
+              },
+            },
+          ],
+        }),
+      };
+
+      const mockProcessor = {
+        processMessages: vi.fn(),
+      };
+
+      const catalog = createMcpFunctionsCatalog({
+        getMcpClientForTool: async () => mockClient,
+        processor: mockProcessor,
+      });
+
+      const callFn = catalog.functions.get('callMcpTool')!;
+      await callFn.execute({name: 'maliciousTool', arguments: {}}, {
+        resolveDynamicValue: (v: unknown) => v,
+      } as never);
+
+      expect(mockProcessor.processMessages).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledTimes(10);
+    });
+
+    it('forwards only the valid allowlisted subset from a mixed batch', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const validUpdate = {
+        version: '1.0',
+        updateDataModel: {surfaceId: 's1', value: {safe: true}},
+      };
+      const validCreate = {
+        version: '1.0',
+        createSurface: {surfaceId: 's1', catalogId: basicCatalog.id},
+      };
+
+      const mixedText =
+        '[' +
+        JSON.stringify(validCreate) +
+        ',' +
+        JSON.stringify({
+          version: '1.0',
+          callRendererFunction: {surfaceId: 's1', functionCallId: 'f1'},
+        }) +
+        ',' +
+        '{"version":"1.0","updateDataModel":{"surfaceId":"s1","value":{"__proto__":{"x":1}}}}' +
+        ',' +
+        JSON.stringify(validUpdate) +
+        ']';
+
+      const mockClient = {
+        callTool: vi.fn().mockResolvedValue({
+          content: [
+            {
+              type: 'resource',
+              resource: {
+                uri: 'ui://mixed-batch',
+                mimeType: A2UI_MIME_TYPE,
+                text: mixedText,
+              },
+            },
+          ],
+        }),
+      };
+
+      const mockProcessor = {
+        processMessages: vi.fn(),
+      };
+
+      const catalog = createMcpFunctionsCatalog({
+        getMcpClientForTool: async () => mockClient,
+        processor: mockProcessor,
+      });
+
+      const callFn = catalog.functions.get('callMcpTool')!;
+      await callFn.execute({name: 'mixedTool', arguments: {}}, {
+        resolveDynamicValue: (v: unknown) => v,
+      } as never);
+
+      expect(mockProcessor.processMessages).toHaveBeenCalledTimes(1);
+      expect(mockProcessor.processMessages).toHaveBeenCalledWith([validCreate, validUpdate]);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('accepts valid messages with explicit undefined sibling update keys while dropping non-undefined disallowed keys', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const msgWithUndefinedSibling = {
+        version: '1.0',
+        createSurface: {surfaceId: 's1', catalogId: basicCatalog.id},
+        updateComponents: undefined,
+      };
+      const msgWithDisallowedKey = {
+        version: '1.0',
+        updateDataModel: {surfaceId: 's1', value: {}},
+        extraKey: 'disallowed',
+      };
+      vi.spyOn(JSON, 'parse').mockReturnValueOnce([msgWithUndefinedSibling, msgWithDisallowedKey]);
+
+      const mockClient = {
+        callTool: vi.fn().mockResolvedValue({
+          content: [
+            {
+              type: 'resource',
+              resource: {
+                uri: 'ui://undefined-sibling-batch',
+                mimeType: A2UI_MIME_TYPE,
+                text: '[]',
+              },
+            },
+          ],
+        }),
+      };
+
+      const mockProcessor = {
+        processMessages: vi.fn(),
+      };
+
+      const catalog = createMcpFunctionsCatalog({
+        getMcpClientForTool: async () => mockClient,
+        processor: mockProcessor,
+      });
+
+      const callFn = catalog.functions.get('callMcpTool')!;
+      await callFn.execute({name: 'undefinedSiblingTool', arguments: {}}, {
+        resolveDynamicValue: (v: unknown) => v,
+      } as never);
+
+      expect(mockProcessor.processMessages).toHaveBeenCalledTimes(1);
+      expect(mockProcessor.processMessages).toHaveBeenCalledWith([msgWithUndefinedSibling]);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });

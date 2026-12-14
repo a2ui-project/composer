@@ -15,7 +15,7 @@
  */
 
 import {describe, it, expect, beforeEach} from 'vitest';
-import {V09DraftStrategy} from './v0-9-draft-strategy';
+import {V09DraftStrategy, sanitizeComponentValue} from './v0-9-draft-strategy';
 import {CAR_BOOKING, BASIC_CATALOG_ID_V0_9} from './initial-draft';
 
 describe('V09DraftStrategy', () => {
@@ -156,6 +156,61 @@ describe('V09DraftStrategy', () => {
       expect(strategy.sanitizeLayout('not valid json')).toBe('');
       expect(strategy.sanitizeLayout('{}')).toBe('');
       expect(strategy.sanitizeLayout('   ')).toBe('');
+    });
+
+    it('recursively strips prototype pollution keys inside 2D/3D nested arrays in updateDataModel, updateComponents, and top-level layout arrays', () => {
+      const payload =
+        '[' +
+        '{"version":"v0.9","updateComponents":{"surfaceId":"s1","components":[{"id":"c1","component":"List","matrix":[[{"__proto__":{"polluted":true},"constructor":"bad","rules":[1],"mockFlag":true,"ok":1}]]}]}},' +
+        '{"version":"v0.9","updateDataModel":{"surfaceId":"s1","path":"/","value":{"grid":[[[{"__proto__":{"admin":true},"prototype":"bad","safe":"yes"}]]]}}},' +
+        '[[{"__proto__":{"topLevel":true},"constructor":"evil","clean":true}]]' +
+        ']';
+      const sanitized = strategy.sanitizeLayout(payload);
+      expect(sanitized).not.toContain('__proto__');
+      expect(sanitized).not.toContain('"constructor"');
+      expect(sanitized).not.toContain('"prototype"');
+      expect(sanitized).not.toContain('"rules"');
+      expect(sanitized).not.toContain('"mockFlag"');
+
+      const parsed = JSON.parse(sanitized);
+      expect(parsed[0].updateComponents.components[0].matrix).toEqual([[{ok: 1}]]);
+      expect(parsed[1].updateDataModel.value.grid).toEqual([[[{safe: 'yes'}]]]);
+      expect(parsed[2]).toEqual([[{clean: true}]]);
+    });
+
+    it('bounds deeply nested (> 64) and cyclic inputs in sanitizeComponentValue and sanitizeLayout without throwing RangeError', () => {
+      let deepComp: Record<string, unknown> = {leaf: 'ok'};
+      for (let i = 0; i < 80; i++) {
+        deepComp = {child: deepComp};
+      }
+      expect(JSON.stringify(sanitizeComponentValue(deepComp))).not.toContain('leaf');
+
+      const cyclicComp: Record<string, unknown> = {id: 'c1', children: []};
+      (cyclicComp['children'] as unknown[]).push(cyclicComp['children']);
+      expect(sanitizeComponentValue(cyclicComp)).toEqual({id: 'c1', children: [[]]});
+
+      let dagComp: unknown = {ok: 1};
+      for (let i = 0; i < 40; i++) {
+        dagComp = [dagComp, dagComp];
+      }
+      expect(() => sanitizeComponentValue({root: dagComp})).not.toThrow();
+
+      const shared = JSON.parse('{"ok": 1, "__proto__": {"polluted": true}}') as Record<
+        string,
+        unknown
+      >;
+      expect(sanitizeComponentValue({a: shared, b: shared})).toEqual({a: {ok: 1}, b: {ok: 1}});
+
+      let deepLayout: unknown = {ok: 1};
+      for (let i = 0; i < 80; i++) {
+        deepLayout = {child: deepLayout};
+      }
+      const deepLayoutJson = JSON.stringify([
+        {version: 'v0.9', updateDataModel: {surfaceId: 's1', value: deepLayout}},
+      ]);
+      const sanitizedDeepLayout = strategy.sanitizeLayout(deepLayoutJson);
+      expect(sanitizedDeepLayout).not.toBe('');
+      expect(sanitizedDeepLayout).not.toContain('"ok"');
     });
   });
 });

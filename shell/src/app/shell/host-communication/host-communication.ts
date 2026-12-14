@@ -30,12 +30,12 @@ import {
   McpRequestPayload,
   SendToServerPayload,
   ThemePreference,
+  hasPrototypePollution,
 } from 'a2ui-bridge';
 import type {
   V10CallAgentFunctionPayload,
   V10RendererFunctionResponsePayload,
 } from '../cross-frame-validator/v1-0-wire-validator';
-import {hasPrototypePollution} from '../cross-frame-validator/wire-version-validator';
 import {ErrorLogger, ErrorLogLevel} from '../../debug/error-logger.service';
 import {McpClientManagerService} from '../../mcp/mcp-client-manager.service';
 
@@ -504,14 +504,15 @@ export class HostCommunication implements OnDestroy {
       }
 
       if (type === PreviewBridgeMessageType.SEND_TO_SERVER) {
-        if (CrossFrameValidator.validateIncomingMessage(envelope, undefined, this.logger)) {
-          this.sendToServerSubject.next({
-            payload: data.payload as SendToServerPayload,
-            sourceWindow: (event.source as Window) ?? null,
-            origin: event.origin,
-            timestamp: Date.now(),
-          });
+        if (!CrossFrameValidator.validateIncomingMessage(envelope, undefined, this.logger)) {
+          return;
         }
+        this.sendToServerSubject.next({
+          payload: data.payload as SendToServerPayload,
+          sourceWindow: (event.source as Window) ?? null,
+          origin: event.origin,
+          timestamp: Date.now(),
+        });
       }
 
       this.recordEnvelope(envelope);

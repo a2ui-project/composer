@@ -16,17 +16,14 @@
 
 import {
   A2UI_UPDATE_KEYS,
+  hasPrototypePollution,
   type BaseSurfaceDetails,
   type CreateSurfaceDetails,
   type UpdateComponentsDetails,
   type UpdateDataModelDetails,
 } from 'a2ui-bridge';
 import type {TaggedLogger} from '../../debug/error-logger.service';
-import {
-  hasPrototypePollution,
-  recordError,
-  type A2uiWireVersionValidator,
-} from './wire-version-validator';
+import {recordError, type A2uiWireVersionValidator} from './wire-version-validator';
 
 /**
  * Valid action payload structure for v0.9 SEND_TO_SERVER messages.
@@ -191,6 +188,16 @@ export class V09WireValidator implements A2uiWireVersionValidator {
       );
       return false;
     }
+
+    if (hasPrototypePollution(item)) {
+      recordError(
+        'Malformed payload for RENDER_A2UI: prototype pollution key detected.',
+        errors,
+        logger,
+      );
+      return false;
+    }
+
     const itemObj = item as Record<string, unknown>;
     const version = itemObj['version'];
 

@@ -49,6 +49,7 @@ vi.mock('a2ui-bridge', () => ({
     components: new Map(),
     functions: [],
   }),
+  createFilteredMcpProcessor: <T>(processor: T) => processor,
   createMcpCatalogFunctions: () => [],
 }));
 

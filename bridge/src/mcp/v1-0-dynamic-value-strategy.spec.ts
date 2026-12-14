@@ -18,7 +18,8 @@ import {describe, it, expect, vi} from 'vitest';
 import {DataContext, DataModel, Catalog, createFunctionImplementation} from '@a2ui/web_core/v1_0';
 import {z} from 'zod/v3';
 import {V10DynamicValueStrategy, v10DynamicValueStrategy} from './v1-0-dynamic-value-strategy.js';
-import type {DynamicValueContext} from './dynamic-value-strategy.js';
+import {hasPrototypePollution} from '../prototype-pollution.js';
+import {MAX_RESOLUTION_DEPTH, type DynamicValueContext} from './dynamic-value-strategy.js';
 
 describe('V10DynamicValueStrategy', () => {
   const strategy = new V10DynamicValueStrategy();
@@ -174,6 +175,44 @@ describe('V10DynamicValueStrategy', () => {
       expect(resolved).toBeDefined();
     });
 
+    it('fails closed on structures at or exceeding maximum recursion depth with prototype pollution keys', () => {
+      const pollutedLeaf = JSON.parse(
+        '{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":{"y":1},"safe":1}',
+      );
+      let deepObj: unknown = pollutedLeaf;
+      for (let i = 0; i < MAX_RESOLUTION_DEPTH + 5; i++) {
+        deepObj = {child: deepObj};
+      }
+      const resolvedObj = strategy.resolveDynamicValueDeep(deepObj, mockContext);
+      expect(hasPrototypePollution(resolvedObj, 200)).toBe(false);
+
+      let cursor = resolvedObj as Record<string, unknown>;
+      for (let i = 0; i < MAX_RESOLUTION_DEPTH; i++) {
+        cursor = cursor['child'] as Record<string, unknown>;
+      }
+      expect(cursor).toEqual({});
+
+      let deepArr: unknown = [pollutedLeaf];
+      for (let i = 0; i < MAX_RESOLUTION_DEPTH; i++) {
+        deepArr = {child: deepArr};
+      }
+      const resolvedArr = strategy.resolveDynamicValueDeep(deepArr, mockContext);
+      expect(hasPrototypePollution(resolvedArr, 200)).toBe(false);
+
+      let arrCursor = resolvedArr as Record<string, unknown>;
+      for (let i = 0; i < MAX_RESOLUTION_DEPTH; i++) {
+        arrCursor = arrCursor['child'] as Record<string, unknown>;
+      }
+      expect(arrCursor).toEqual([]);
+
+      expect(
+        strategy.resolveDynamicValueDeep(pollutedLeaf, mockContext, MAX_RESOLUTION_DEPTH),
+      ).toEqual({});
+      expect(
+        strategy.resolveDynamicValueDeep([pollutedLeaf], mockContext, MAX_RESOLUTION_DEPTH),
+      ).toEqual([]);
+    });
+
     it('passes through Promises without blocking', () => {
       const promise = Promise.resolve('v1.0 async');
       expect(strategy.resolveDynamicValueDeep(promise, mockContext)).toBe(promise);
@@ -227,6 +266,77 @@ describe('V10DynamicValueStrategy', () => {
       );
       expect(result).toEqual({['@call']: 'passthroughFn', ['args']: {}});
       expect(resolveSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('strips prototype pollution keys from unchanged passthrough v1.0 calls while invoking resolveDynamicValue once', () => {
+      const resolveSpy = vi.fn((v: unknown) => v);
+      const input = JSON.parse(
+        '{"@call":"passthroughFn","args":{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":"bad","nested":[{"__proto__":{"bad":true},"ok":2}],"ok":1}}',
+      );
+      const result = strategy.resolveDynamicValueDeep(input, {resolveDynamicValue: resolveSpy});
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+      expect(hasPrototypePollution(result)).toBe(false);
+      expect(result).toEqual({
+        ['@call']: 'passthroughFn',
+        ['args']: {nested: [{ok: 2}], ok: 1},
+      });
+      const argsRecord = (result as Record<string, unknown>)['args'] as Record<string, unknown>;
+      expect(Object.prototype.hasOwnProperty.call(argsRecord, '__proto__')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(argsRecord, 'constructor')).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(argsRecord, 'prototype')).toBe(false);
+
+      const nearLimit = strategy.resolveDynamicValueDeep(
+        input,
+        {resolveDynamicValue: resolveSpy},
+        MAX_RESOLUTION_DEPTH - 1,
+      );
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+      expect(hasPrototypePollution(nearLimit)).toBe(false);
+      expect(nearLimit).toEqual({
+        ['@call']: 'passthroughFn',
+        ['args']: {},
+      });
+    });
+
+    it('bounds cyclic objects, fan-out data-binding DAGs, and preserves shared non-cyclic references', () => {
+      const cyclic: Record<string, unknown> = {ok: 1};
+      cyclic['self'] = cyclic;
+      expect(strategy.resolveDynamicValueDeep(cyclic, {resolveDynamicValue: v => v})).toEqual({
+        ok: 1,
+        self: {},
+      });
+
+      // Fan-out data bindings that double per level while staying well under MAX_RESOLUTION_DEPTH.
+      const dataModel: Record<string, unknown> = {'/d0': 'leaf'};
+      for (let i = 1; i <= 25; i++) {
+        const prev = `/d${i - 1}`;
+        dataModel[`/d${i}`] = [{['@path']: prev}, {['@path']: prev}];
+      }
+      const start = performance.now();
+      const fanOut = strategy.resolveDynamicValueDeep(
+        {['@path']: '/d25'},
+        {
+          resolveDynamicValue: node => {
+            if (node && typeof node === 'object' && '@path' in node) {
+              return dataModel[(node as {'@path': string})['@path']];
+            }
+            return node;
+          },
+        },
+      );
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(Array.isArray(fanOut)).toBe(true);
+
+      // Legitimate shared non-cyclic object resolves in both branches.
+      const shared = {label: {['@path']: '/name'}};
+      const resolvedShared = strategy.resolveDynamicValueDeep(
+        {a: shared, b: shared},
+        {
+          resolveDynamicValue: node =>
+            node && typeof node === 'object' && '@path' in node ? 'Ada' : node,
+        },
+      );
+      expect(resolvedShared).toEqual({a: {label: 'Ada'}, b: {label: 'Ada'}});
     });
   });
 });

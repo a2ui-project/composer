@@ -16,7 +16,7 @@
 
 import {Injectable, inject, OnDestroy, signal} from '@angular/core';
 import {HostCommunication} from '../../shell/host-communication/host-communication';
-import {stripPrototypePollutionKeys} from '../../shell/cross-frame-validator/wire-version-validator';
+import {stripPrototypePollutionKeys} from 'a2ui-bridge';
 import {buildAgentFunctionResponseItem} from '../../shared/a2ui-rpc-envelope';
 
 /** Lifecycle status for a pending agent function invocation */

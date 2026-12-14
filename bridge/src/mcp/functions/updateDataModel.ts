@@ -25,11 +25,8 @@ import {
 } from '@a2ui/web_core/v0_9';
 import {z} from 'zod/v3';
 
-import {
-  type DynamicValueStrategy,
-  isPrototypePollutionKey,
-  resolveDynamicValueDeep,
-} from '../dynamic-value-strategy.js';
+import {isPrototypePollutionKey} from '../../prototype-pollution.js';
+import {type DynamicValueStrategy, resolveDynamicValueDeep} from '../dynamic-value-strategy.js';
 import {asyncable, type FunctionApiDefinition, withSettledArgs} from './common.js';
 
 /** Function API definition for `updateDataModel`. */

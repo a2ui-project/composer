@@ -14,11 +14,14 @@
  * limitations under the License.
  */
 
-import {PreviewBridgeMessageType, type A2uiProtocolVersion} from 'a2ui-bridge';
+import {
+  PreviewBridgeMessageType,
+  stripPrototypePollutionKeys,
+  type A2uiProtocolVersion,
+} from 'a2ui-bridge';
 import type {Catalog, CatalogJson} from '../../storage/models/catalog-storage.model';
 import type {TaggedLogger} from '../../debug/error-logger.service';
 import {CrossFrameValidator} from '../../shell/cross-frame-validator/cross-frame-validator';
-import {stripPrototypePollutionKeys} from '../../shell/cross-frame-validator/wire-version-validator';
 
 /**
  * Common contract for protocol-specific A2UI payload parsing, healing,

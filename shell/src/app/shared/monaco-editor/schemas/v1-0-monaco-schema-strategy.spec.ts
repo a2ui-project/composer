@@ -529,4 +529,63 @@ describe('V10MonacoSchemaStrategy', () => {
       expect(fns['secondaryFunc']).toBeDefined();
     }
   });
+
+  it('bounds deeply nested (> 64) and cyclic catalog schemas in normalizeRefs and buildSchemas without throwing RangeError', () => {
+    const strategy = new V10MonacoSchemaStrategy();
+
+    let deepSchema: Record<string, unknown> = {type: 'string'};
+    for (let i = 0; i < 80; i++) {
+      deepSchema = {properties: {nested: deepSchema}};
+    }
+    const deepCatalog = {
+      $id: 'https://example.com/deep-catalog.json',
+      protocolVersion: '1.0',
+      components: {DeepComp: deepSchema},
+    } as unknown as Catalog;
+    expect(() =>
+      strategy.buildSchemas({catalog: deepCatalog, catalogs: [deepCatalog]}),
+    ).not.toThrow();
+    expect(JSON.stringify(strategy.normalizeRefs(deepSchema))).not.toContain('"type":"string"');
+
+    const cyclicSchema: Record<string, unknown> = {type: 'object', properties: {}};
+    (cyclicSchema['properties'] as Record<string, unknown>)['self'] = cyclicSchema;
+    const cyclicCatalog = {
+      $id: 'https://example.com/cyclic-catalog.json',
+      protocolVersion: '1.0',
+      components: {CyclicComp: cyclicSchema},
+    } as unknown as Catalog;
+    expect(() =>
+      strategy.buildSchemas({catalog: cyclicCatalog, catalogs: [cyclicCatalog]}),
+    ).not.toThrow();
+    const normalizedCyclic = strategy.normalizeRefs(cyclicSchema) as Record<string, unknown>;
+    expect((normalizedCyclic['properties'] as Record<string, unknown>)['self']).toEqual({});
+
+    let dagNode: unknown = {$ref: 'common_types.json#/$defs/DynamicString'};
+    for (let i = 0; i < 40; i++) {
+      dagNode = [dagNode, dagNode];
+    }
+    const dagCatalog = {
+      $id: 'https://example.com/dag-catalog.json',
+      protocolVersion: '1.0',
+      components: {DagComp: {type: 'object', anyOf: dagNode}},
+    } as unknown as Catalog;
+    expect(() =>
+      strategy.buildSchemas({catalog: dagCatalog, catalogs: [dagCatalog]}),
+    ).not.toThrow();
+
+    const sharedRef = {$ref: 'common_types.json#/$defs/DynamicString'};
+    const sharedSchema = {
+      type: 'object',
+      properties: {first: sharedRef, second: sharedRef},
+    };
+    const normalizedShared = strategy.normalizeRefs(sharedSchema) as {
+      properties: Record<string, {$ref: string}>;
+    };
+    expect(normalizedShared.properties['first']['$ref']).toBe(
+      'https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString',
+    );
+    expect(normalizedShared.properties['second']['$ref']).toBe(
+      'https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString',
+    );
+  });
 });

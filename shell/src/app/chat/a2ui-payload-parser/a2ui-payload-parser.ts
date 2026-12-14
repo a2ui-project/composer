@@ -13,9 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import {A2uiComponentInstance, RenderA2uiItem, type A2uiProtocolVersion} from 'a2ui-bridge';
+import {
+  A2uiComponentInstance,
+  RenderA2uiItem,
+  stripPrototypePollutionKeys,
+  type A2uiProtocolVersion,
+} from 'a2ui-bridge';
 import {extractErrorDetails, tryParseJsonArray} from '../../utils/json';
-import {stripPrototypePollutionKeys} from '../../shell/cross-frame-validator/wire-version-validator';
 import type {Catalog, CatalogJson} from '../../storage/models/catalog-storage.model';
 import type {PayloadProtocolStrategy} from './payload-protocol-strategy';
 import {V09PayloadStrategy} from './v0-9-payload-strategy';

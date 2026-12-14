@@ -16,8 +16,7 @@
 
 import {describe, it, expect, vi, beforeEach, afterEach, type Mock} from 'vitest';
 import {CrossFrameValidator, isCatalogHandshakeErrorPayload} from './cross-frame-validator';
-import {stripPrototypePollutionKeys} from './wire-version-validator';
-import {PreviewBridgeMessageType, ThemePreference} from 'a2ui-bridge';
+import {PreviewBridgeMessageType, ThemePreference, stripPrototypePollutionKeys} from 'a2ui-bridge';
 
 describe('CrossFrameValidator', () => {
   let mockLogger: {
@@ -1786,6 +1785,34 @@ describe('CrossFrameValidator', () => {
       const pollutedObj = JSON.parse('{"__proto__": {"admin": true}, "a": 1}');
       expect(stripPrototypePollutionKeys(pollutedObj, 0)).toEqual({});
       expect(stripPrototypePollutionKeys([pollutedObj], 0)).toEqual([]);
+    });
+
+    it('fails closed on cyclic objects and arrays without throwing RangeError', () => {
+      const cyclicObj: Record<string, unknown> = {safe: 'ok'};
+      cyclicObj['self'] = cyclicObj;
+      expect(stripPrototypePollutionKeys(cyclicObj)).toEqual({safe: 'ok', self: {}});
+
+      const cyclicArr: unknown[] = ['ok'];
+      cyclicArr.push(cyclicArr);
+      expect(stripPrototypePollutionKeys(cyclicArr)).toEqual(['ok', []]);
+    });
+
+    it('sanitizes small legitimate shared-reference objects across all branches', () => {
+      const shared = JSON.parse('{"ok": 1, "__proto__": {"polluted": true}}') as Record<
+        string,
+        unknown
+      >;
+      const sanitized = stripPrototypePollutionKeys({first: shared, second: shared});
+      expect(sanitized).toEqual({first: {ok: 1}, second: {ok: 1}});
+    });
+
+    it('fails closed immediately on compact depth-40 binary DAG when node budget is exhausted', () => {
+      let x: unknown = {ok: 1};
+      for (let i = 0; i < 40; i++) {
+        x = [x, x];
+      }
+      const sanitized = stripPrototypePollutionKeys(x);
+      expect(Array.isArray(sanitized)).toBe(true);
     });
   });
 });

@@ -59,13 +59,14 @@ describe('a2ui-rpc-envelope', () => {
 
   describe('normalizeV10RpcEnvelopeItem', () => {
     it('promotes callAgentFunctionResponse to agentFunctionResponse and omits legacy alias', () => {
-      const normalized = normalizeV10RpcEnvelopeItem({
+      const input = {
         version: '1.0',
         callAgentFunctionResponse: {
           functionCallId: 'fn-alias',
           value: 42,
         },
-      } as unknown as RenderA2uiItem);
+      } as unknown as RenderA2uiItem;
+      const normalized = normalizeV10RpcEnvelopeItem(input);
 
       expect(normalized).toEqual({
         version: '1.0',
@@ -75,6 +76,26 @@ describe('a2ui-rpc-envelope', () => {
         },
       });
       expect('callAgentFunctionResponse' in normalized).toBe(false);
+      expect('callAgentFunctionResponse' in input).toBe(true);
+
+      const withBoth = normalizeV10RpcEnvelopeItem({
+        version: '1.0',
+        agentFunctionResponse: {functionCallId: 'fn-canonical', value: 'keep'},
+        callAgentFunctionResponse: {functionCallId: 'fn-legacy', value: 'ignore'},
+      } as unknown as RenderA2uiItem);
+      expect(withBoth).toEqual({
+        version: '1.0',
+        agentFunctionResponse: {functionCallId: 'fn-canonical', value: 'keep'},
+      });
+      expect('callAgentFunctionResponse' in withBoth).toBe(false);
+
+      const withUndefinedLegacy = normalizeV10RpcEnvelopeItem({
+        version: '1.0',
+        callAgentFunctionResponse: undefined,
+      } as unknown as RenderA2uiItem);
+      expect(withUndefinedLegacy).toEqual({version: '1.0'});
+      expect('callAgentFunctionResponse' in withUndefinedLegacy).toBe(false);
+      expect('agentFunctionResponse' in withUndefinedLegacy).toBe(false);
     });
 
     it('maps legacy result to value when value/error are absent and always omits result', () => {

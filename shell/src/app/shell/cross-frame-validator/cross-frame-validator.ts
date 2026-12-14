@@ -21,9 +21,10 @@ import {
   SetThemePayload,
   DataModelChangePayload,
   ThemePreference,
+  hasPrototypePollution,
 } from 'a2ui-bridge';
 import type {TaggedLogger} from '../../debug/error-logger.service';
-import {hasPrototypePollution, recordError} from './wire-version-validator';
+import {recordError} from './wire-version-validator';
 import {V09WireValidator} from './v0-9-wire-validator';
 import {V10WireValidator} from './v1-0-wire-validator';
 
