@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import {ComponentHarness, TestKey} from '@angular/cdk/testing';
+import {ComponentHarness, TestElement, TestKey} from '@angular/cdk/testing';
+import {MatButtonHarness} from '@angular/material/button/testing';
 import {MatTooltipHarness} from '@angular/material/tooltip/testing';
 
 /**
@@ -32,12 +33,15 @@ export interface ComponentTreeRowSummary {
   readonly level: number | null;
   readonly tabIndex: number | null;
   readonly focused: boolean;
-  readonly hasNestedInteractive: boolean;
+  readonly toggleIsInteractive: boolean;
   readonly toggleAriaHidden: string | null;
+  readonly hasComment: boolean;
+  readonly role: string | null;
+  readonly gridcellCount: number;
 }
 
 /**
- * Snapshot of a `role="tree"` section in the ComponentTree panel.
+ * Snapshot of a `role="treegrid"` section in the ComponentTree panel.
  */
 export interface ComponentTreeSectionSummary {
   readonly label: string | null;
@@ -94,7 +98,7 @@ export class ComponentTreeHarness extends ComponentHarness {
   }
 
   /**
-   * Returns structured summaries of all rendered `role="tree"` sections in display order.
+   * Returns structured summaries of all rendered `role="treegrid"` sections in display order.
    */
   async getTrees(): Promise<ComponentTreeSectionSummary[]> {
     const trees = await this.getTreeHarnesses();
@@ -129,18 +133,14 @@ export class ComponentTreeHarness extends ComponentHarness {
    * Clicks the matching `#id` row (at the given occurrence) to select it.
    */
   async selectRow(id: string, occurrence = 0): Promise<void> {
-    const index = await this.findRowIndex(id, occurrence);
-    const rows = await this.getRowHarnesses();
-    await rows[index].select();
+    await (await this.getRowHarness(id, occurrence)).select();
   }
 
   /**
    * Focuses the matching `#id` row (at the given occurrence).
    */
   async focusRow(id: string, occurrence = 0): Promise<void> {
-    const index = await this.findRowIndex(id, occurrence);
-    const rows = await this.getRowHarnesses();
-    await rows[index].focus();
+    await (await this.getRowHarness(id, occurrence)).focus();
   }
 
   /**
@@ -198,18 +198,14 @@ export class ComponentTreeHarness extends ComponentHarness {
    * Focuses the matching `#id` row (at the given occurrence) and dispatches the given key.
    */
   async pressKeyOnRow(id: string, key: string | TestKey, occurrence = 0): Promise<void> {
-    const index = await this.findRowIndex(id, occurrence);
-    const rows = await this.getRowHarnesses();
-    await rows[index].pressKey(key);
+    await (await this.getRowHarness(id, occurrence)).pressKey(key);
   }
 
   /**
    * Clicks the expand/collapse toggle on the matching `#id` row (at the given occurrence).
    */
   async toggleRow(id: string, occurrence = 0): Promise<void> {
-    const index = await this.findRowIndex(id, occurrence);
-    const rows = await this.getRowHarnesses();
-    await rows[index].toggle();
+    await (await this.getRowHarness(id, occurrence)).toggle();
   }
 
   /**
@@ -228,6 +224,58 @@ export class ComponentTreeHarness extends ComponentHarness {
     return text;
   }
 
+  /**
+   * Clicks the edit comment icon button for the matching `#id` row (at the given occurrence).
+   */
+  async clickEditCommentForRow(id: string, occurrence = 0): Promise<void> {
+    await (await this.getRowHarness(id, occurrence)).clickEditComment();
+  }
+
+  /**
+   * Focuses the edit comment icon button for the matching `#id` row and dispatches the given key.
+   */
+  async pressKeyOnEditCommentForRow(
+    id: string,
+    key: string | TestKey,
+    occurrence = 0,
+  ): Promise<void> {
+    await (await this.getRowHarness(id, occurrence)).pressKeyOnEditComment(key);
+  }
+
+  /**
+   * Returns whether the edit comment icon button is disabled for the matching `#id` row.
+   */
+  async isEditCommentDisabledForRow(id: string, occurrence = 0): Promise<boolean> {
+    return (await this.getRowHarness(id, occurrence)).isEditCommentDisabled();
+  }
+
+  /**
+   * Focuses the edit comment icon button for the matching `#id` row (at the given occurrence).
+   */
+  async focusEditCommentForRow(id: string, occurrence = 0): Promise<void> {
+    await (await this.getRowHarness(id, occurrence)).focusEditComment();
+  }
+
+  /**
+   * Returns the `tabindex` of the edit comment icon button for the matching `#id` row.
+   */
+  async getEditCommentTabIndexForRow(id: string, occurrence = 0): Promise<number | null> {
+    return (await this.getRowHarness(id, occurrence)).getEditCommentTabIndex();
+  }
+
+  /**
+   * Returns the accessible label of the edit comment icon button for the matching `#id` row.
+   */
+  async getEditCommentAriaLabelForRow(id: string, occurrence = 0): Promise<string | null> {
+    return (await this.getRowHarness(id, occurrence)).getEditCommentAriaLabel();
+  }
+
+  private async getRowHarness(id: string, occurrence: number): Promise<ComponentTreeRowHarness> {
+    const index = await this.findRowIndex(id, occurrence);
+    const rows = await this.getRowHarnesses();
+    return rows[index];
+  }
+
   private async findRowIndex(id: string, occurrence: number): Promise<number> {
     const ids = await this.getRowIds();
     let seen = 0;
@@ -244,7 +292,7 @@ export class ComponentTreeHarness extends ComponentHarness {
 }
 
 class ComponentTreeSectionHarness extends ComponentHarness {
-  static hostSelector = '[role="tree"]';
+  static hostSelector = '[role="treegrid"]';
 
   private readonly getRowHarnesses = this.locatorForAll(ComponentTreeRowHarness);
 
@@ -266,8 +314,10 @@ class ComponentTreeRowHarness extends ComponentHarness {
   private readonly getIdElement = this.locatorFor('.id');
   private readonly getBadgeElements = this.locatorForAll('.badge');
   private readonly getToggleElement = this.locatorForOptional('.toggle');
-  private readonly getNestedInteractiveElements = this.locatorForAll(
-    'button, [role="button"], a[href]',
+  private readonly getCommentIndicatorElement = this.locatorForOptional('.comment-indicator');
+  private readonly getGridcellElements = this.locatorForAll('[role="gridcell"]');
+  private readonly getEditCommentButton = this.locatorFor(
+    MatButtonHarness.with({selector: '.edit-comment-button'}),
   );
 
   async getSummary(): Promise<ComponentTreeRowSummary> {
@@ -277,7 +327,8 @@ class ComponentTreeRowHarness extends ComponentHarness {
     const idElement = await this.getIdElement();
     const badgeElements = await this.getBadgeElements();
     const toggleElement = await this.getToggleElement();
-    const nestedInteractiveElements = await this.getNestedInteractiveElements();
+    const commentIndicatorElement = await this.getCommentIndicatorElement();
+    const gridcellElements = await this.getGridcellElements();
 
     const expandedAttribute = await host.getAttribute('aria-expanded');
     const levelAttribute = await host.getAttribute('aria-level');
@@ -295,8 +346,13 @@ class ComponentTreeRowHarness extends ComponentHarness {
       level: levelAttribute === null ? null : Number(levelAttribute),
       tabIndex: tabIndexAttribute === null ? null : Number(tabIndexAttribute),
       focused: await host.isFocused(),
-      hasNestedInteractive: nestedInteractiveElements.length > 0,
+      toggleIsInteractive: toggleElement
+        ? await toggleElement.matchesSelector('button, [role="button"], a[href]')
+        : false,
       toggleAriaHidden: toggleElement ? await toggleElement.getAttribute('aria-hidden') : null,
+      hasComment: commentIndicatorElement !== null,
+      role: await host.getAttribute('role'),
+      gridcellCount: gridcellElements.length,
     };
   }
 
@@ -344,5 +400,42 @@ class ComponentTreeRowHarness extends ComponentHarness {
       throw new Error(`Row ${await this.getId()} does not have an expand/collapse toggle.`);
     }
     await toggle.click();
+  }
+
+  private async getEditCommentButtonHost(): Promise<TestElement> {
+    const button = await this.getEditCommentButton();
+    return button.host();
+  }
+
+  async clickEditComment(): Promise<void> {
+    await (await this.getEditCommentButton()).click();
+  }
+
+  async pressKeyOnEditComment(key: string | TestKey): Promise<void> {
+    const buttonHost = await this.getEditCommentButtonHost();
+    await buttonHost.focus();
+    await buttonHost.sendKeys(key);
+  }
+
+  async isEditCommentDisabled(): Promise<boolean> {
+    return (await this.getEditCommentButton()).isDisabled();
+  }
+
+  async focusEditComment(): Promise<void> {
+    const buttonHost = await this.getEditCommentButtonHost();
+    await buttonHost.focus();
+  }
+
+  async getEditCommentTabIndex(): Promise<number | null> {
+    const buttonHost = await this.getEditCommentButtonHost();
+    const value = await buttonHost.getAttribute('tabindex');
+    if (value === null || value.trim() === '') return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  async getEditCommentAriaLabel(): Promise<string | null> {
+    const buttonHost = await this.getEditCommentButtonHost();
+    return buttonHost.getAttribute('aria-label');
   }
 }

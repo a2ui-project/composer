@@ -338,4 +338,119 @@ export class ChatPanelHarness extends ComponentHarness {
     if (!btn) throw new Error('Parse error details button not found.');
     await btn.click();
   }
+
+  async hasPendingCommentsBar(): Promise<boolean> {
+    return (await this.locatorForOptional('.pending-comments-bar')()) !== null;
+  }
+
+  async getPendingCommentsSummary(): Promise<string | null> {
+    const summary = await this.locatorForOptional('.pending-comments-summary')();
+    return summary ? (await summary.text()).replace(/\s+/g, ' ').trim() : null;
+  }
+
+  async togglePendingCommentsExpanded(): Promise<void> {
+    const toggle = await this.locatorFor('.pending-comments-toggle')();
+    await toggle.click();
+  }
+
+  async isPendingCommentsExpanded(): Promise<boolean> {
+    return (await this.locatorForOptional('.pending-comments-list')()) !== null;
+  }
+
+  async getPendingCommentItems(): Promise<Array<{label: string; preview: string}>> {
+    const items = await this.locatorForAll(PendingCommentItemHarness)();
+    return Promise.all(items.map(item => item.getSummary()));
+  }
+
+  async clickPendingCommentAt(index: number): Promise<void> {
+    await (await this.getPendingCommentItemAt(index)).clickTarget();
+  }
+
+  async clickRemovePendingCommentAt(index: number): Promise<void> {
+    await (await this.getPendingCommentItemAt(index)).clickRemove();
+  }
+
+  async isRemovePendingCommentDisabledAt(index: number): Promise<boolean> {
+    return (await this.getPendingCommentItemAt(index)).isRemoveDisabled();
+  }
+
+  async getRemovePendingCommentAriaLabelAt(index: number): Promise<string | null> {
+    return (await this.getPendingCommentItemAt(index)).getRemoveAriaLabel();
+  }
+
+  private async getPendingCommentItemAt(index: number): Promise<PendingCommentItemHarness> {
+    const items = await this.locatorForAll(PendingCommentItemHarness)();
+    if (index < 0 || index >= items.length) {
+      throw new Error(`Index ${index} out of bounds for pending comment items!`);
+    }
+    return items[index];
+  }
+
+  async clickClearPendingComments(): Promise<void> {
+    const button = await this.locatorFor('.clear-comments-button')();
+    await button.click();
+  }
+
+  async isClearPendingCommentsDisabled(): Promise<boolean> {
+    const button = await this.locatorFor('.clear-comments-button')();
+    return button.getProperty<boolean>('disabled');
+  }
+
+  async getBubbleComments(): Promise<Array<{label: string; text: string}>> {
+    const cards = await this.locatorForAll(BubbleCommentCardHarness)();
+    return Promise.all(cards.map(card => card.getSummary()));
+  }
+}
+
+class PendingCommentItemHarness extends ComponentHarness {
+  static hostSelector = '.pending-comment-item';
+
+  private readonly getTargetButton = this.locatorFor('.pending-comment-target');
+  private readonly getLabelElement = this.locatorFor('.pending-comment-label');
+  private readonly getPreviewElement = this.locatorFor('.pending-comment-preview');
+  private readonly getRemoveButton = this.locatorFor(
+    MatButtonHarness.with({selector: '.remove-comment-button'}),
+  );
+
+  async getSummary(): Promise<{label: string; preview: string}> {
+    const label = await this.getLabelElement();
+    const preview = await this.getPreviewElement();
+    return {
+      label: (await label.text()).replace(/\s+/g, ' ').trim(),
+      preview: (await preview.text()).trim(),
+    };
+  }
+
+  async clickTarget(): Promise<void> {
+    await (await this.getTargetButton()).click();
+  }
+
+  async clickRemove(): Promise<void> {
+    await (await this.getRemoveButton()).click();
+  }
+
+  async isRemoveDisabled(): Promise<boolean> {
+    return (await this.getRemoveButton()).isDisabled();
+  }
+
+  async getRemoveAriaLabel(): Promise<string | null> {
+    const button = await this.getRemoveButton();
+    return (await button.host()).getAttribute('aria-label');
+  }
+}
+
+class BubbleCommentCardHarness extends ComponentHarness {
+  static hostSelector = '.bubble-comment-card';
+
+  private readonly getTargetElement = this.locatorFor('.bubble-comment-target');
+  private readonly getTextElement = this.locatorFor('.bubble-comment-text');
+
+  async getSummary(): Promise<{label: string; text: string}> {
+    const target = await this.getTargetElement();
+    const text = await this.getTextElement();
+    return {
+      label: (await target.text({exclude: 'mat-icon'})).replace(/\s+/g, ' ').trim(),
+      text: (await text.text()).trim(),
+    };
+  }
 }

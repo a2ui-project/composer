@@ -32,7 +32,9 @@ import {MatInputModule} from '@angular/material/input';
 import {MatMenuModule} from '@angular/material/menu';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {RouterLink} from '@angular/router';
+import {SubmitPromptOptions} from '../chat-coordinator/chat-coordinator';
 import {AutoScroll, ChatPanelBase} from '../chat-panel/chat-panel-base';
+import {hasMultipleCommentSurfaces} from '../component-comments/component-comments.service';
 import {
   countBlockComponents,
   parseAndHealJsonLines,
@@ -47,6 +49,7 @@ export interface PresentedTurn extends LlmMessage {
   isSnapshot: boolean;
   isStreaming: boolean;
   componentCount: number | null;
+  hasMultipleCommentSurfaces: boolean;
   /** The text CopilotKit renders for the turn: a summary for canvas JSON, else the message. */
   displayContent: string;
 }
@@ -122,11 +125,7 @@ export class CopilotKitChatPanel extends ChatPanelBase {
    * check. The prompt stays in the input, and the user sends it once the new
    * renderer's catalog is active, so it's never generated against the old one.
    */
-  protected override async submitPrompt(options?: {
-    promptId?: string;
-    promptTurnIndex?: number;
-    retryOfPromptId?: string;
-  }): Promise<void> {
+  protected override async submitPrompt(options?: SubmitPromptOptions): Promise<void> {
     if (this.rendererSelection.isSwitching()) {
       // Not sent: the text stays in the input until the switch finishes.
       return;
@@ -158,6 +157,7 @@ export class CopilotKitChatPanel extends ChatPanelBase {
         message.role === MessageRole.SYSTEM ||
         (!message.content?.trim() &&
           !message.attachments?.length &&
+          !message.componentComments?.length &&
           !message.thinking &&
           message.role !== MessageRole.ERROR)
       ) {
@@ -168,8 +168,15 @@ export class CopilotKitChatPanel extends ChatPanelBase {
         message.role === MessageRole.MODEL && index === history.length - 1 && this.isLocked();
       const cleaned = message.content ? this.chatCleaner.cleanPayload(message.content) : '';
       const parsed = cleaned ? parseAndHealJsonLines(cleaned) : null;
+      const isPromptedUserTurn =
+        message.role === MessageRole.USER &&
+        (message.isSnapshot === false ||
+          Boolean(message.promptId) ||
+          Boolean(message.attachments?.length) ||
+          Boolean(message.componentComments?.length));
       const isLayout =
         message.role !== MessageRole.ERROR &&
+        !isPromptedUserTurn &&
         ((parsed?.success && !parsed.isConversational) ||
           this.chatCleaner.isLayoutSnapshot(message.content) ||
           (message.role === MessageRole.MODEL && isStreaming && /^\s*[\[{]/.test(cleaned)));
@@ -195,6 +202,7 @@ export class CopilotKitChatPanel extends ChatPanelBase {
           isSnapshot,
           isStreaming,
           componentCount,
+          hasMultipleCommentSurfaces: hasMultipleCommentSurfaces(message.componentComments),
           parseError,
           displayContent,
         },

@@ -241,6 +241,20 @@ describe('ChatCleaner', () => {
         service.isUserLayoutSnapshot({
           role: MessageRole.USER,
           content: '[{"version":"v0.9"}]',
+          componentComments: [
+            {
+              surfaceId: 's',
+              componentId: 'btn',
+              componentType: 'Button',
+              text: 'Make primary',
+            },
+          ],
+        }),
+      ).toBe(false);
+      expect(
+        service.isUserLayoutSnapshot({
+          role: MessageRole.USER,
+          content: '[{"version":"v0.9"}]',
           isSnapshot: false,
         }),
       ).toBe(false);

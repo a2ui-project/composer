@@ -48,12 +48,14 @@ import {UsageTrackingService} from '../../usage-tracking/usage-tracking.service'
 import {NoopUsageTrackingService} from '../../usage-tracking/noop-usage-tracking.service';
 import {ErrorLogger} from '../../debug/error-logger.service';
 import {ChatPanel} from '../../chat/chat-panel/chat-panel';
+import {ChatPanelHarness} from '../../chat/chat-panel/test/chat-panel.harness';
 import {RenderedFrame} from '../../preview/rendered/rendered-frame';
 import {RawFrame} from '../../preview/raw/raw-frame';
 import {DataModel} from '../../debug/data-model/data-model';
 import {ComponentTree} from '../../debug/component-tree/component-tree';
 import {ComponentTreeNode} from '../../debug/component-tree/component-tree-builder';
 import {ComponentTreeHarness} from '../../debug/component-tree/test/component-tree.harness';
+import {ComponentCommentsService} from '../../chat/component-comments/component-comments.service';
 import {PropertyEditor} from '../../shared/property-editor/property-editor';
 import {PendingRpcRegistry} from '../../debug/events/pending-rpc-registry';
 
@@ -1461,6 +1463,48 @@ describe('ComposerWorkspace Dashboard', () => {
           type: PreviewBridgeMessageType.HIGHLIGHT_COMPONENT,
           payload: {surfaceId: null, componentId: null},
         });
+      });
+    });
+
+    describe('Component Comments Navigation', () => {
+      it('opens the Component Tree and selects the target node when clicking a pending comment in Chat', async () => {
+        const stateSync = TestBed.inject(StateSync) as unknown as MockStateSync;
+        stateSync.activeDraftSignal.set(
+          JSON.stringify([
+            {version: 'v0.9', createSurface: {surfaceId: 's', catalogId: 'basic'}},
+            {
+              version: 'v0.9',
+              updateComponents: {
+                surfaceId: 's',
+                components: [
+                  {id: 'root', component: 'Column', children: ['title']},
+                  {id: 'title', component: 'Text', text: 'Hello'},
+                ],
+              },
+            },
+          ]),
+        );
+        const componentComments = TestBed.inject(ComponentCommentsService);
+        componentComments.setComment({
+          surfaceId: 's',
+          componentId: 'title',
+          componentType: 'Text',
+          text: 'Make title bold',
+        });
+        fixture.detectChanges();
+
+        const loader = TestbedHarnessEnvironment.loader(fixture);
+        const chatPanelHarness = await loader.getHarness(ChatPanelHarness);
+        await chatPanelHarness.clickPendingCommentAt(0);
+        fixture.detectChanges();
+
+        const manager = fixture.debugElement.injector.get(ComposerDockview);
+        const componentTree = manager.dynamicComponentRefs.find(
+          ref => ref.componentType === ComponentTree,
+        )!.instance as ComponentTree;
+        const componentTreePanel = manager.api.getGroupPanel(ComposerPanelId.ComponentTree);
+        expect(componentTreePanel?.group.activePanel?.id).toBe(ComposerPanelId.ComponentTree);
+        expect(componentTree.selected()?.id).toBe('title');
       });
     });
   });

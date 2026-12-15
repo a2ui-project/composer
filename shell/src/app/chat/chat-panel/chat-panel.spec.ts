@@ -19,8 +19,12 @@ import {ChatPanel} from './chat-panel';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {ChatPanelHarness} from './test/chat-panel.harness';
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
-import {ChatCoordinator} from '../chat-coordinator/chat-coordinator';
+import {ChatCoordinator, SubmitPromptOptions} from '../chat-coordinator/chat-coordinator';
 import {ChatState, LlmLogEntry, LlmLogType} from '../chat-state/chat-state';
+import {
+  ComponentComment,
+  ComponentCommentsService,
+} from '../component-comments/component-comments.service';
 import {signal, inject} from '@angular/core';
 import {LlmMessage, MessageRole, Attachment} from '../llm-client/llm-client';
 import {PipelineStatus} from '../pipeline-status/pipeline-status';
@@ -101,7 +105,7 @@ class MockChatCoordinator {
     async (
       prompt: string,
       attachments: Attachment[] = [],
-      options?: {promptId?: string; promptTurnIndex?: number; retryOfPromptId?: string},
+      options?: SubmitPromptOptions,
     ): Promise<void> => {},
   );
   cancelActiveStream = vi.fn();
@@ -194,6 +198,7 @@ describe('ChatPanel Gemini Dialogue Panel Integration', () => {
     if (fixture) {
       fixture.destroy();
     }
+    vi.restoreAllMocks();
   });
 
   it(
@@ -1406,6 +1411,558 @@ describe('ChatPanel Gemini Dialogue Panel Integration', () => {
       fixture.detectChanges();
 
       expect(await harness.hasAttachmentPreviews()).toBe(false);
+    });
+  });
+
+  describe('Pending Component Comments', () => {
+    let componentComments: ComponentCommentsService;
+
+    beforeEach(() => {
+      componentComments = TestBed.inject(ComponentCommentsService);
+    });
+
+    it('hides the pending comments bar when no comments are queued', async () => {
+      expect(await harness.hasPendingCommentsBar()).toBe(false);
+    });
+
+    it('renders a queued comment expanded by default with a singular summary', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make this button primary',
+      });
+      fixture.detectChanges();
+
+      expect(await harness.hasPendingCommentsBar()).toBe(true);
+      expect(await harness.getPendingCommentsSummary()).toBe('1 comment to send');
+      expect(await harness.isPendingCommentsExpanded()).toBe(true);
+      expect(await harness.getPendingCommentItems()).toEqual([
+        {label: 'Button #book_btn', preview: 'Make this button primary'},
+      ]);
+    });
+
+    it('pluralizes the pending comments summary when multiple comments are queued', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make this button primary',
+      });
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'title',
+        componentType: 'Text',
+        text: 'Increase heading size',
+      });
+      fixture.detectChanges();
+
+      expect(await harness.getPendingCommentsSummary()).toBe('2 comments to send');
+      expect(await harness.getPendingCommentItems()).toEqual([
+        {label: 'Button #book_btn', preview: 'Make this button primary'},
+        {label: 'Text #title', preview: 'Increase heading size'},
+      ]);
+      expect(await harness.getRemovePendingCommentAriaLabelAt(0)).toBe(
+        'Remove comment on #book_btn',
+      );
+      expect(await harness.getRemovePendingCommentAriaLabelAt(1)).toBe('Remove comment on #title');
+    });
+
+    it('disambiguates pending comment labels and remove button aria-labels across multiple surfaces', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make this button primary',
+      });
+      componentComments.setComment({
+        surfaceId: 's2',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Use secondary style',
+      });
+      fixture.detectChanges();
+
+      expect(await harness.getPendingCommentItems()).toEqual([
+        {label: 's1 · Button #book_btn', preview: 'Make this button primary'},
+        {label: 's2 · Button #book_btn', preview: 'Use secondary style'},
+      ]);
+      expect(await harness.getRemovePendingCommentAriaLabelAt(0)).toBe(
+        'Remove comment on s1 #book_btn',
+      );
+      expect(await harness.getRemovePendingCommentAriaLabelAt(1)).toBe(
+        'Remove comment on s2 #book_btn',
+      );
+    });
+
+    it('collapses and re-expands the pending comments list when toggling the header', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make this button primary',
+      });
+      fixture.detectChanges();
+
+      await harness.togglePendingCommentsExpanded();
+      fixture.detectChanges();
+      expect(await harness.isPendingCommentsExpanded()).toBe(false);
+
+      await harness.togglePendingCommentsExpanded();
+      fixture.detectChanges();
+      expect(await harness.isPendingCommentsExpanded()).toBe(true);
+    });
+
+    it('removes an individual pending comment when its remove button is clicked', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make this button primary',
+      });
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'title',
+        componentType: 'Text',
+        text: 'Increase heading size',
+      });
+      fixture.detectChanges();
+
+      await harness.clickRemovePendingCommentAt(0);
+      fixture.detectChanges();
+
+      expect(await harness.getPendingCommentsSummary()).toBe('1 comment to send');
+      expect(await harness.getPendingCommentItems()).toEqual([
+        {label: 'Text #title', preview: 'Increase heading size'},
+      ]);
+    });
+
+    it('clears all pending comments when Clear is clicked', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make this button primary',
+      });
+      fixture.detectChanges();
+
+      await harness.clickClearPendingComments();
+      fixture.detectChanges();
+
+      expect(await harness.hasPendingCommentsBar()).toBe(false);
+    });
+
+    it('enables Send when pending comments are queued even if the prompt is empty', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Rename to Reserve',
+      });
+      fixture.detectChanges();
+
+      expect(await harness.isSubmitDisabled()).toBe(false);
+    });
+
+    it('submits pending comments with an empty prompt and clears them afterwards', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Rename to Reserve',
+      };
+      componentComments.setComment(comment);
+      fixture.detectChanges();
+
+      await harness.clickSubmit();
+      fixture.detectChanges();
+
+      expect(chatServiceMock.submitPrompt).toHaveBeenCalledWith('', [], {
+        componentComments: [comment],
+      });
+      expect(componentComments.count()).toBe(0);
+      expect(await harness.hasPendingCommentsBar()).toBe(false);
+      expect(await harness.isSubmitDisabled()).toBe(true);
+    });
+
+    it('submits pending comments when pressing Enter with an empty prompt', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Rename to Reserve',
+      };
+      componentComments.setComment(comment);
+      fixture.detectChanges();
+
+      await harness.pressKeyOnPrompt('Enter', {shiftKey: false});
+      fixture.detectChanges();
+
+      expect(chatServiceMock.submitPrompt).toHaveBeenCalledWith('', [], {
+        componentComments: [comment],
+      });
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('preserves a pending comment modified during async screenshot capture', async () => {
+      let markScreenshotStarted!: () => void;
+      const screenshotStarted = new Promise<void>(resolve => {
+        markScreenshotStarted = resolve;
+      });
+      let resolveScreenshot!: (value: string) => void;
+      vi.spyOn(screenshotServiceMock, 'captureScreenshot').mockImplementationOnce(() => {
+        markScreenshotStarted();
+        return new Promise<string>(resolve => {
+          resolveScreenshot = resolve;
+        });
+      });
+      const originalComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Original note',
+      };
+      const editedComment: ComponentComment = {
+        ...originalComment,
+        text: 'Edited while capturing',
+      };
+      componentComments.setComment(originalComment);
+      await harness.toggleScreenshot();
+      fixture.detectChanges();
+
+      const submitPromise = harness.clickSubmit();
+      await screenshotStarted;
+      componentComments.setComment(editedComment);
+      resolveScreenshot('data:image/png;base64,captured');
+      await submitPromise;
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(chatServiceMock.submitPrompt).toHaveBeenCalledWith(
+        '',
+        [{name: 'screenshot.png', mimeType: 'image/png', data: 'captured'}],
+        {componentComments: [originalComment]},
+      );
+      expect(componentComments.comments()).toEqual([editedComment]);
+    });
+
+    it('disables clearing and removing pending comments while screenshot capture is in flight', async () => {
+      let resolveScreenshot!: (value: string) => void;
+      let markScreenshotStarted!: () => void;
+      const screenshotStarted = new Promise<void>(resolve => {
+        markScreenshotStarted = resolve;
+      });
+      vi.spyOn(screenshotServiceMock, 'captureScreenshot').mockImplementationOnce(() => {
+        markScreenshotStarted();
+        return new Promise<string>(resolve => {
+          resolveScreenshot = resolve;
+        });
+      });
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make primary',
+      };
+      componentComments.setComment(comment);
+      await harness.toggleScreenshot();
+      fixture.detectChanges();
+
+      const submitPromise = harness.clickSubmit();
+      await screenshotStarted;
+      fixture.detectChanges();
+      const clearDisabled = await harness.isClearPendingCommentsDisabled();
+      const removeDisabled = await harness.isRemovePendingCommentDisabledAt(0);
+      resolveScreenshot('data:image/png;base64,captured');
+      await submitPromise;
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(clearDisabled).toBe(true);
+      expect(removeDisabled).toBe(true);
+      expect(chatServiceMock.submitPrompt).toHaveBeenCalledWith(
+        '',
+        [{name: 'screenshot.png', mimeType: 'image/png', data: 'captured'}],
+        {componentComments: [comment]},
+      );
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('aborts screenshot submission and clears reading state if comments are wiped during capture', async () => {
+      let resolveScreenshot!: (value: string) => void;
+      let markScreenshotStarted!: () => void;
+      const screenshotStarted = new Promise<void>(resolve => {
+        markScreenshotStarted = resolve;
+      });
+      vi.spyOn(screenshotServiceMock, 'captureScreenshot').mockImplementationOnce(() => {
+        markScreenshotStarted();
+        return new Promise<string>(resolve => {
+          resolveScreenshot = resolve;
+        });
+      });
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Old renderer comment',
+      });
+      await harness.toggleScreenshot();
+      fixture.detectChanges();
+
+      const submitPromise = harness.clickSubmit();
+      await screenshotStarted;
+      componentComments.clearComments();
+      resolveScreenshot('data:image/png;base64,captured');
+      await submitPromise;
+      await fixture.whenStable();
+      await harness.setPromptText('Fresh prompt');
+      fixture.detectChanges();
+
+      expect(chatServiceMock.submitPrompt).not.toHaveBeenCalled();
+      expect(await harness.isSubmitDisabled()).toBe(false);
+    });
+
+    it('preserves pending comments if the panel locks during async screenshot capture', async () => {
+      let resolveScreenshot!: (value: string) => void;
+      let markScreenshotStarted!: () => void;
+      const screenshotStarted = new Promise<void>(resolve => {
+        markScreenshotStarted = resolve;
+      });
+      vi.spyOn(screenshotServiceMock, 'captureScreenshot').mockImplementationOnce(() => {
+        markScreenshotStarted();
+        return new Promise<string>(resolve => {
+          resolveScreenshot = resolve;
+        });
+      });
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Preserve me on lock',
+      };
+      componentComments.setComment(comment);
+      await harness.toggleScreenshot();
+      fixture.detectChanges();
+
+      const submitPromise = harness.clickSubmit();
+      await screenshotStarted;
+      chatStateMock.setProgrammaticStreamActive(true);
+      resolveScreenshot('data:image/png;base64,captured');
+      await submitPromise;
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(chatServiceMock.submitPrompt).not.toHaveBeenCalled();
+      expect(componentComments.comments()).toEqual([comment]);
+    });
+
+    it('submits pending comments alongside a typed chat prompt and clears them afterwards', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'title',
+        componentType: 'Text',
+        text: 'Use h1 variant',
+      };
+      componentComments.setComment(comment);
+      await harness.setPromptText('Apply this update');
+      fixture.detectChanges();
+
+      await harness.clickSubmit();
+      fixture.detectChanges();
+
+      expect(chatServiceMock.submitPrompt).toHaveBeenCalledWith('Apply this update', [], {
+        componentComments: [comment],
+      });
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('preserves pending comments without submitting when screenshot capture fails', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'title',
+        componentType: 'Text',
+        text: 'Use h1 variant',
+      });
+      await harness.setPromptText('Apply this update');
+      await harness.toggleScreenshot();
+      vi.spyOn(screenshotServiceMock, 'captureScreenshot').mockRejectedValueOnce(
+        new Error('Capture failed'),
+      );
+      fixture.detectChanges();
+
+      await harness.clickSubmit();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(chatServiceMock.submitPrompt).not.toHaveBeenCalled();
+      expect(componentComments.count()).toBe(1);
+      expect(await harness.isSubmitDisabled()).toBe(false);
+    });
+
+    it('dispatches OpenPanelEvent for ComponentTree and requests component selection when clicking a pending comment', async () => {
+      const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+      const selectionRequests: Array<{surfaceId: string; componentId: string}> = [];
+      const subscription = componentComments.selectionRequests$.subscribe(request => {
+        selectionRequests.push(request);
+      });
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Highlight this button',
+      });
+      fixture.detectChanges();
+
+      try {
+        await harness.clickPendingCommentAt(0);
+        fixture.detectChanges();
+      } finally {
+        subscription.unsubscribe();
+      }
+
+      expect(selectionRequests).toEqual([{surfaceId: 's1', componentId: 'book_btn'}]);
+      expect(dispatchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'a2ui-open-panel',
+          detail: {panelId: ComposerPanelId.ComponentTree},
+        }),
+      );
+    });
+
+    it('renders sent component comments in user chat bubbles', async () => {
+      chatStateMock.setChatHistory([
+        {
+          role: MessageRole.USER,
+          content: '',
+          componentComments: [
+            {
+              surfaceId: 's1',
+              componentId: 'book_btn',
+              componentType: 'Button',
+              text: 'Make primary',
+            },
+          ],
+          isSnapshot: false,
+          promptId: 'prompt-c1',
+        },
+      ]);
+      fixture.detectChanges();
+
+      expect(await harness.getBubbleComments()).toEqual([
+        {label: 'Button #book_btn', text: 'Make primary'},
+      ]);
+    });
+
+    it('prefixes bubble comment labels with surface IDs when a sent turn spans multiple surfaces', async () => {
+      chatStateMock.setChatHistory([
+        {
+          role: MessageRole.USER,
+          content: '',
+          componentComments: [
+            {
+              surfaceId: 's1',
+              componentId: 'book_btn',
+              componentType: 'Button',
+              text: 'Make primary',
+            },
+            {
+              surfaceId: 's2',
+              componentId: 'title',
+              componentType: 'Text',
+              text: 'Use h1',
+            },
+          ],
+          isSnapshot: false,
+          promptId: 'prompt-c2',
+        },
+      ]);
+      fixture.detectChanges();
+
+      expect(await harness.getBubbleComments()).toEqual([
+        {label: 's1 · Button #book_btn', text: 'Make primary'},
+        {label: 's2 · Text #title', text: 'Use h1'},
+      ]);
+    });
+
+    it('retries failed turns with their original comments without rendering cards on the error bubble or clearing live pending comments', async () => {
+      const failedComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make primary',
+      };
+      const liveComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'title',
+        componentType: 'Text',
+        text: 'New unrelated comment',
+      };
+      componentComments.setComment(liveComment);
+      chatStateMock.setChatHistory([
+        {
+          role: MessageRole.ERROR,
+          content: 'Timeout',
+          isRetryable: true,
+          originalPrompt: '',
+          componentComments: [failedComment],
+          promptId: 'prompt-c1',
+        },
+      ]);
+      fixture.detectChanges();
+
+      const errorBubbleComments = await harness.getBubbleComments();
+      await harness.clickRetryButtonAt(0);
+      fixture.detectChanges();
+
+      expect(errorBubbleComments).toEqual([]);
+      expect(chatServiceMock.submitPrompt).toHaveBeenCalledWith('', [], {
+        retryOfPromptId: 'prompt-c1',
+        componentComments: [failedComment],
+      });
+      expect(componentComments.comments()).toEqual([liveComment]);
+    });
+
+    it('retries plain failed turns without attaching or clearing live pending comments', async () => {
+      const liveComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'title',
+        componentType: 'Text',
+        text: 'Queued for the next turn',
+      };
+      componentComments.setComment(liveComment);
+      chatStateMock.setChatHistory([
+        {
+          role: MessageRole.ERROR,
+          content: 'Timeout',
+          isRetryable: true,
+          originalPrompt: 'Add a footer',
+          promptId: 'prompt-plain-1',
+        },
+      ]);
+      fixture.detectChanges();
+
+      await harness.clickRetryButtonAt(0);
+      fixture.detectChanges();
+
+      expect(chatServiceMock.submitPrompt).toHaveBeenCalledWith('Add a footer', [], {
+        retryOfPromptId: 'prompt-plain-1',
+      });
+      expect(componentComments.comments()).toEqual([liveComment]);
+    });
+
+    it('clears pending comments when sessionResetNonce increments', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Will be reset',
+      });
+      fixture.detectChanges();
+
+      stateSyncMock.sessionResetNonce.update(n => n + 1);
+      fixture.detectChanges();
+
+      expect(await harness.hasPendingCommentsBar()).toBe(false);
     });
   });
 });

@@ -20,6 +20,7 @@ import {
   ComponentTreeNode,
   buildComponentTrees,
   getSurfaceComponent,
+  getSurfaceComponentSubtree,
   updateSurfaceComponent,
 } from './component-tree-builder';
 
@@ -666,5 +667,124 @@ describe('updateSurfaceComponent', () => {
 
     expect(updatedMessages).toBe(messages);
     expect(messages).toEqual(snapshot);
+  });
+});
+
+describe('getSurfaceComponentSubtree', () => {
+  it('returns the component and unique reachable descendants in pre-order using catalog slots', () => {
+    const messages = surface([
+      {id: 'root', component: 'Column', children: ['modal', 'sibling']},
+      {id: 'modal', component: 'Modal', trigger: 'open', content: 'card'},
+      {id: 'open', component: 'Text', text: 'Open'},
+      {id: 'card', component: 'Card', child: 'body'},
+      {id: 'body', component: 'Text', text: 'Details'},
+      {id: 'sibling', component: 'Text', text: 'Outside'},
+    ]);
+
+    const subtree = getSurfaceComponentSubtree(messages, 's', 'modal', {catalog: CATALOG});
+
+    expect(subtree).toEqual({
+      component: {id: 'modal', component: 'Modal', trigger: 'open', content: 'card'},
+      descendants: [
+        {id: 'open', component: 'Text', text: 'Open'},
+        {id: 'card', component: 'Card', child: 'body'},
+        {id: 'body', component: 'Text', text: 'Details'},
+      ],
+      truncated: false,
+    });
+  });
+
+  it('deduplicates shared descendants, skips missing children, and terminates on cycles', () => {
+    const messages = surface([
+      {id: 'root', component: 'Column', children: ['cardA', 'cardB', 'missingChild', 'root']},
+      {id: 'cardA', component: 'Card', child: 'sharedLeaf'},
+      {id: 'cardB', component: 'Card', child: 'sharedLeaf'},
+      {id: 'sharedLeaf', component: 'Text', text: 'Shared'},
+    ]);
+
+    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', {catalog: CATALOG});
+
+    expect(subtree.component?.['id']).toBe('root');
+    expect(subtree.descendants.map(component => component['id'])).toEqual([
+      'cardA',
+      'sharedLeaf',
+      'cardB',
+    ]);
+    expect(subtree.truncated).toBe(false);
+  });
+
+  it('returns an empty subtree when the surface or target component does not exist', () => {
+    const messages = surface([{id: 'root', component: 'Column', children: []}]);
+
+    expect(getSurfaceComponentSubtree(messages, 'unknown', 'root', {catalog: CATALOG})).toEqual({
+      component: null,
+      descendants: [],
+      truncated: false,
+    });
+    expect(getSurfaceComponentSubtree(messages, 's', 'missing', {catalog: CATALOG})).toEqual({
+      component: null,
+      descendants: [],
+      truncated: false,
+    });
+  });
+
+  it('does not truncate when a subtree matches the exact descendant context cap', () => {
+    const capChildren = 25;
+    const childIds = Array.from({length: capChildren}, (_, index) => `child_${index}`);
+    const messages = surface([
+      {id: 'root', component: 'Column', children: childIds},
+      ...childIds.map(id => ({id, component: 'Text', text: id})),
+    ]);
+
+    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', {catalog: CATALOG});
+
+    expect(subtree.descendants.length).toBe(25);
+    expect(subtree.truncated).toBe(false);
+  });
+
+  it('truncates descendants when a subtree exceeds the context cap across nested branches', () => {
+    const nestedIds = Array.from({length: 25}, (_, index) => `nested_${index}`);
+    const messages = surface([
+      {id: 'root', component: 'Column', children: ['branchA', 'branchB']},
+      {id: 'branchA', component: 'Column', children: nestedIds},
+      ...nestedIds.map(id => ({id, component: 'Text', text: id})),
+      {id: 'branchB', component: 'Text', text: 'Should be omitted'},
+    ]);
+
+    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', {catalog: CATALOG});
+
+    expect(subtree.component?.['id']).toBe('root');
+    // MAX_SUBTREE_DESCENDANTS caps prompt context at 25 descendants (branchA + 24 nested items).
+    expect(subtree.descendants.length).toBe(25);
+    expect(subtree.descendants.some(component => component['id'] === 'branchB')).toBe(false);
+    expect(subtree.truncated).toBe(true);
+  });
+
+  it('omits excluded component IDs and their subtrees without consuming the descendant cap', () => {
+    const realIds = Array.from({length: 25}, (_, index) => `real_${index}`);
+    const messages = surface([
+      {id: 'root', component: 'Column', children: ['mock_rules_container', ...realIds]},
+      {
+        id: 'mock_rules_container',
+        component: 'Column',
+        children: ['mock_leaf', 'real_0'],
+      },
+      {id: 'mock_leaf', component: 'Text', text: 'Internal mock child'},
+      ...realIds.map(id => ({id, component: 'Text', text: id})),
+    ]);
+    const excludeIds = new Set(['mock_rules_container']);
+
+    const rootSubtree = getSurfaceComponentSubtree(messages, 's', 'root', {
+      catalog: CATALOG,
+      excludeIds,
+    });
+    const excludedTarget = getSurfaceComponentSubtree(messages, 's', 'mock_rules_container', {
+      catalog: CATALOG,
+      excludeIds,
+    });
+
+    expect(rootSubtree.descendants.map(component => component['id'])).toEqual(realIds);
+    expect(rootSubtree.truncated).toBe(false);
+    expect(excludedTarget).toEqual({component: null, descendants: [], truncated: false});
   });
 });

@@ -168,10 +168,16 @@ export class ChatCleaner {
 
   /**
    * Determines if a message is an unprompted USER canvas layout snapshot
-   * rather than a human prompt turn or a message with attachments.
+   * rather than a human prompt turn or a message with attachments or component comments.
    */
   isUserLayoutSnapshot(msg?: LlmMessage): boolean {
-    if (!msg || msg.role !== MessageRole.USER || msg.promptId || msg.attachments?.length) {
+    if (
+      !msg ||
+      msg.role !== MessageRole.USER ||
+      msg.promptId ||
+      msg.attachments?.length ||
+      msg.componentComments?.length
+    ) {
       return false;
     }
     if (msg.isSnapshot !== undefined) {

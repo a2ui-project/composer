@@ -155,7 +155,7 @@ export class V09DraftStrategy implements DraftProtocolStrategy {
    * @returns Sanitized block object or `null` if the block should be stripped.
    */
   sanitizeBlock(parsed: Record<string, unknown>): Record<string, unknown> | null {
-    if (parsed[REGISTER_MOCK_RULES] || parsed[MOCK_RULES_CONFIG]) {
+    if (isMockRulesBlock(parsed)) {
       return null;
     }
 
@@ -195,6 +195,18 @@ export class V09DraftStrategy implements DraftProtocolStrategy {
 
     return cleanedBlock;
   }
+}
+
+/**
+ * Returns whether a top-level draft message block carries mock-rules
+ * configuration that must be excluded from LLM context.
+ */
+export function isMockRulesBlock(block: unknown): boolean {
+  if (!block || typeof block !== 'object' || Array.isArray(block)) {
+    return false;
+  }
+  const record = block as Record<string, unknown>;
+  return Object.hasOwn(record, REGISTER_MOCK_RULES) || Object.hasOwn(record, MOCK_RULES_CONFIG);
 }
 
 /**

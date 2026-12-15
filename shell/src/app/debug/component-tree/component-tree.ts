@@ -19,6 +19,8 @@ import {
   DOCUMENT,
   DestroyRef,
   ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -26,14 +28,28 @@ import {
   signal,
   untracked,
 } from '@angular/core';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {NgTemplateOutlet} from '@angular/common';
+import {MatButtonModule} from '@angular/material/button';
+import {MatDialog, MatDialogRef} from '@angular/material/dialog';
+import {MatIconModule} from '@angular/material/icon';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {HighlightComponentPayload, PreviewBridgeMessageType} from 'a2ui-bridge';
+import {ChatState} from '../../chat/chat-state/chat-state';
+import {
+  ComponentComment,
+  ComponentCommentsService,
+} from '../../chat/component-comments/component-comments.service';
 import {StateSync} from '../../chat/state-sync/state-sync';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
 import {HostCommunication} from '../../shell/host-communication/host-communication';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
 import {JsonParseResult, formatJson, tryParseJsonArray} from '../../utils/json';
+import {
+  ComponentCommentDialog,
+  ComponentCommentDialogData,
+  ComponentCommentDialogResult,
+} from './component-comment-dialog/component-comment-dialog';
 import {
   ComponentTreeNode,
   SurfaceComponentTree,
@@ -86,7 +102,7 @@ function findNode(
 @Component({
   selector: 'a2ui-composer-component-tree',
   standalone: true,
-  imports: [NgTemplateOutlet, MatTooltipModule],
+  imports: [NgTemplateOutlet, MatButtonModule, MatIconModule, MatTooltipModule],
   templateUrl: './component-tree.ng.html',
   styleUrl: './component-tree.scss',
 })
@@ -96,6 +112,11 @@ export class ComponentTree {
   private readonly catalogManagement = inject(CatalogManagement);
   private readonly destroyRef = inject(DestroyRef);
   private readonly document = inject(DOCUMENT);
+  private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private readonly dialog = inject(MatDialog);
+  private readonly chatState = inject(ChatState);
+  private readonly componentComments = inject(ComponentCommentsService);
   private readonly parsedDraft = computed<JsonParseResult<unknown[]>>(() => {
     const draft = this.stateSync.activeDraft();
     return draft.trim() ? tryParseJsonArray(draft) : {success: true, data: []};
@@ -140,6 +161,9 @@ export class ComponentTree {
   /** Reference to the currently focused tree node for roving tabindex. */
   protected readonly focused = signal<TreeNodeRef | null>(null);
 
+  /** Whether commenting actions are locked while a chat stream is in flight. */
+  protected readonly isLocked = this.chatState.isProgrammaticStreamActive;
+
   /** Parse error message when the active draft is not valid A2UI JSON, or null. */
   readonly parseError = computed(() => {
     const result = this.parsedDraft();
@@ -178,9 +202,13 @@ export class ComponentTree {
 
   private lastSentHighlight: {session: number; key: string} | null = null;
   private lastPointer: {readonly x: number; readonly y: number} | null = null;
+  private activeCommentDialogRef: MatDialogRef<
+    ComponentCommentDialog,
+    ComponentCommentDialogResult
+  > | null = null;
 
   constructor() {
-    const hostElement = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    const hostElement = this.elementRef.nativeElement;
     const onMouseMove = (event: MouseEvent) => {
       this.lastPointer = {x: event.clientX, y: event.clientY};
     };
@@ -231,7 +259,15 @@ export class ComponentTree {
       ) {
         this.sendHighlight(null);
       }
+      this.activeCommentDialogRef?.close();
+      this.activeCommentDialogRef = null;
     });
+
+    this.componentComments.selectionRequests$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(request => {
+        this.selectComponentById(request.surfaceId, request.componentId);
+      });
   }
 
   private createVisibleNodeSignal() {
@@ -317,7 +353,16 @@ export class ComponentTree {
     this.hovered.set(null);
   }
 
-  protected onBlur(surfaceId: string, node: ComponentTreeNode): void {
+  protected onBlur(surfaceId: string, node: ComponentTreeNode, event?: FocusEvent): void {
+    const currentRow = event?.currentTarget;
+    const nextFocused = event?.relatedTarget;
+    if (
+      currentRow instanceof HTMLElement &&
+      nextFocused instanceof Node &&
+      currentRow.contains(nextFocused)
+    ) {
+      return;
+    }
     const current = this.activeFocused();
     if (current?.surfaceId === surfaceId && current.node.key === node.key) {
       this.activeFocused.set(null);
@@ -376,7 +421,7 @@ export class ComponentTree {
     event.preventDefault();
     const currentRow = event.currentTarget;
     if (!(currentRow instanceof HTMLElement)) return;
-    const tree = currentRow.closest<HTMLElement>('[role="tree"]');
+    const tree = currentRow.closest<HTMLElement>('[role="treegrid"]');
     if (!tree) return;
     const rows = Array.from(tree.querySelectorAll<HTMLElement>('.tree-row'));
     const currentIndex = rows.indexOf(currentRow);
@@ -418,20 +463,117 @@ export class ComponentTree {
     }
   }
 
-  protected tooltipFor(node: ComponentTreeNode): string {
-    if (node.status === 'missing') {
-      return `Component "${node.id}" is not defined in this surface.`;
-    }
-    if (node.status === 'cycle') {
-      return `Reference cycle: "${node.id}" is one of its own ancestors, so it is not expanded again.`;
-    }
+  protected tooltipFor(node: ComponentTreeNode, comment: ComponentComment | null): string {
     const lines: string[] = [];
-    if (node.template !== null) {
-      lines.push(`Rendered once per item of ${node.template || 'the data list'}.`);
+    if (node.status === 'missing') {
+      lines.push(`Component "${node.id}" is not defined in this surface.`);
+    } else if (node.status === 'cycle') {
+      lines.push(
+        `Reference cycle: "${node.id}" is one of its own ancestors, so it is not expanded again.`,
+      );
+    } else {
+      if (node.template !== null) {
+        lines.push(`Rendered once per item of ${node.template || 'the data list'}.`);
+      }
+      if (node.shared) {
+        lines.push(`"${node.id}" is referenced from more than one place.`);
+      }
     }
-    if (node.shared) {
-      lines.push(`"${node.id}" is referenced from more than one place.`);
+    if (comment) {
+      lines.push(`Comment: ${comment.text}`);
     }
     return lines.join('\n');
+  }
+
+  protected commentFor(surfaceId: string, node: ComponentTreeNode): ComponentComment | null {
+    return this.componentComments.getComment(surfaceId, node.id);
+  }
+
+  protected openCommentDialog(surfaceId: string, node: ComponentTreeNode, event?: Event): void {
+    event?.stopPropagation();
+    if (this.isLocked() || this.activeCommentDialogRef) return;
+    const existing = this.commentFor(surfaceId, node);
+    const resetGenerationBefore = this.componentComments.resetGeneration();
+    const componentType = node.type;
+
+    const dialogRef = this.dialog.open<
+      ComponentCommentDialog,
+      ComponentCommentDialogData,
+      ComponentCommentDialogResult
+    >(ComponentCommentDialog, {
+      data: {
+        componentId: node.id,
+        componentType,
+        existingComment: existing?.text ?? null,
+      },
+      width: '480px',
+      maxWidth: '90vw',
+    });
+    this.activeCommentDialogRef = dialogRef;
+
+    dialogRef
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(result => {
+        if (this.activeCommentDialogRef === dialogRef) {
+          this.activeCommentDialogRef = null;
+        }
+        if (
+          !result ||
+          this.componentComments.resetGeneration() !== resetGenerationBefore ||
+          this.isLocked()
+        ) {
+          return;
+        }
+        if (result.action === 'delete') {
+          this.componentComments.removeComment(surfaceId, node.id);
+        } else if (result.action === 'save') {
+          this.componentComments.setComment({
+            surfaceId,
+            componentId: node.id,
+            componentType,
+            text: result.text,
+          });
+        }
+      });
+  }
+
+  private selectComponentById(surfaceId: string, componentId: string): void {
+    const tree = this.trees().find(item => item.surfaceId === surfaceId);
+    if (!tree) return;
+    const roots = tree.root ? [tree.root, ...tree.unreachable] : tree.unreachable;
+    const findPath = (
+      nodes: readonly ComponentTreeNode[],
+      ancestors: readonly string[],
+    ): {node: ComponentTreeNode; ancestors: readonly string[]} | null => {
+      for (const node of nodes) {
+        if (node.id === componentId) {
+          return {node, ancestors};
+        }
+        const nested = findPath(node.children, [...ancestors, node.key]);
+        if (nested) return nested;
+      }
+      return null;
+    };
+    const match = findPath(roots, []);
+    if (!match) return;
+    if (match.ancestors.some(key => this.collapsed().has(key))) {
+      const nextCollapsed = new Set(this.collapsed());
+      for (const ancestorKey of match.ancestors) {
+        nextCollapsed.delete(ancestorKey);
+      }
+      this.collapsed.set(nextCollapsed);
+    }
+    const ref: TreeNodeRef = {surfaceId, key: match.node.key, id: match.node.id};
+    this.focused.set(ref);
+    this._selected.set(ref);
+    afterNextRender(
+      () => {
+        const selectedRow =
+          this.elementRef.nativeElement.querySelector<HTMLElement>('.tree-row.selected');
+        selectedRow?.scrollIntoView?.({block: 'nearest'});
+      },
+      {injector: this.injector},
+    );
   }
 }

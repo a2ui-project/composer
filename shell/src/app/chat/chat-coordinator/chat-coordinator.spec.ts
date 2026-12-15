@@ -36,6 +36,10 @@ import {CAR_BOOKING} from '../chat-service/initial-draft';
 import {Catalog, CatalogJson} from '../../storage/models/catalog-storage.model';
 import {ChatState, LlmLogEntry, LlmLogType} from '../chat-state/chat-state';
 import {
+  ComponentComment,
+  ComponentCommentsService,
+} from '../component-comments/component-comments.service';
+import {
   AppConfigProvider,
   EnvMode,
   AuthType,
@@ -2860,6 +2864,424 @@ I'll output bad JSON.
       expect(service.pipelineStatus()).toBe(PipelineStatus.READY);
       expect(stateSyncMock.activeDraft()).toContain('V10Badge');
       expect(stateSyncMock.activeDraft()).toContain(v10WithBadge['$id']);
+    });
+  });
+
+  describe('Component Comments Context', () => {
+    const sampleCatalog: Catalog = {
+      catalogId: 'basic',
+      components: {
+        Column: {
+          properties: {
+            children: {
+              $ref: 'https://a2ui.org/specification/v0_9/common_types.json#/$defs/ChildList',
+            },
+          },
+        },
+        Button: {
+          properties: {
+            child: {
+              $ref: 'https://a2ui.org/specification/v0_9/common_types.json#/$defs/ComponentId',
+            },
+          },
+        },
+        Text: {properties: {text: {type: 'string'}}},
+      },
+    };
+
+    function v09Draft(
+      components: ReadonlyArray<Record<string, unknown>>,
+      surfaceId = 's1',
+    ): string {
+      return JSON.stringify([
+        {version: 'v0.9', createSurface: {surfaceId, catalogId: 'basic'}},
+        {version: 'v0.9', updateComponents: {surfaceId, components}},
+      ]);
+    }
+
+    beforeEach(() => {
+      activeCatalogSignal.set(sampleCatalog);
+      activeCatalogsSignal.set([sampleCatalog]);
+    });
+
+    it('sends targeted component and descendant context to the LLM while keeping clean user history', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      };
+      stateSyncMock.activeDraftSignal.set(
+        v09Draft([
+          {id: 'root', component: 'Column', children: ['cta_btn']},
+          {id: 'cta_btn', component: 'Button', child: 'cta_label'},
+          {id: 'cta_label', component: 'Text', text: 'Search Cars'},
+        ]),
+      );
+
+      await service.submitPrompt('Apply my feedback', [], {
+        componentComments: [comment],
+      });
+
+      const userTurn = chatStateMock.chatHistory()[0];
+      const sentUserMessage = llmClientMock.chatStream.mock.calls[0][0].at(-1);
+      expect(userTurn).toEqual(
+        expect.objectContaining({
+          role: MessageRole.USER,
+          content: 'Apply my feedback',
+          componentComments: [comment],
+        }),
+      );
+      expect(sentUserMessage?.content).toContain('Apply my feedback');
+      expect(sentUserMessage?.content).toContain('## Component Comments');
+      expect(sentUserMessage?.content).toContain('Surface "s1", Component "cta_btn" ("Button")');
+      expect(sentUserMessage?.content).toContain('Comment: Change the label to Book Now');
+      expect(sentUserMessage?.content).toContain(
+        'Current component: {"id":"cta_btn","component":"Button","child":"cta_label"}',
+      );
+      expect(sentUserMessage?.content).toContain(
+        '"cta_label" ("Text"): {"id":"cta_label","component":"Text","text":"Search Cars"}',
+      );
+    });
+
+    it('allows submitting component comments with an empty prompt string', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      };
+      stateSyncMock.activeDraftSignal.set(
+        v09Draft([{id: 'cta_btn', component: 'Button', child: 'cta_label'}]),
+      );
+
+      await service.submitPrompt('', [], {
+        componentComments: [comment],
+      });
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(1);
+      const sentUserMessage = llmClientMock.chatStream.mock.calls[0][0].at(-1);
+      expect(sentUserMessage?.content.startsWith('## Component Comments')).toBe(true);
+      expect(sentUserMessage?.content).toContain('Comment: Change the label to Book Now');
+    });
+
+    it('preserves componentComments on retryable error bubbles even when prompt text is empty', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      };
+      stateSyncMock.activeDraftSignal.set(
+        v09Draft([{id: 'cta_btn', component: 'Button', child: 'cta_label'}]),
+      );
+      llmClientMock.chatStream.mockRejectedValueOnce(new Error('HTTP 504 Gateway Timeout'));
+
+      await service.submitPrompt('', [], {
+        promptId: 'comment-only-1',
+        componentComments: [comment],
+      });
+
+      const errorTurn = chatStateMock.chatHistory().at(-1);
+      expect(errorTurn).toEqual(
+        expect.objectContaining({
+          role: MessageRole.ERROR,
+          isRetryable: true,
+          originalPrompt: '',
+          componentComments: [comment],
+          promptId: 'comment-only-1',
+        }),
+      );
+    });
+
+    it('clears pending component comments when starting a new session', () => {
+      const componentComments = TestBed.inject(ComponentCommentsService);
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      });
+
+      service.startNewSession();
+
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('clears pending component comments when wiping environment cache', () => {
+      const componentComments = TestBed.inject(ComponentCommentsService);
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      });
+
+      service.wipeEnvironmentCache();
+
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('resolves commented descendants using the draft protocol version catalog even when the prompt switches to v1.0', async () => {
+      const v10Catalog: CatalogJson = {
+        $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        protocolVersion: '1.0',
+        components: {
+          Text: {type: 'object', properties: {text: {type: 'string'}}},
+        },
+      };
+      const v09Catalog: CatalogJson = {
+        catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+        protocolVersion: '0.9',
+        components: {
+          Modal: {
+            properties: {
+              trigger: {
+                $ref: 'https://a2ui.org/specification/v0_9/common_types.json#/$defs/ComponentId',
+              },
+            },
+          },
+          Text: {type: 'object', properties: {text: {type: 'string'}}},
+        },
+      };
+      activeCatalogSignal.set(v10Catalog);
+      activeCatalogsSignal.set([v10Catalog, v09Catalog]);
+      activeProtocolVersionSignal.set('v1.0');
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([
+          {
+            version: 'v0.9',
+            createSurface: {
+              surfaceId: 'legacy-surface',
+              catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+            },
+          },
+          {
+            version: 'v0.9',
+            updateComponents: {
+              surfaceId: 'legacy-surface',
+              components: [
+                {id: 'root', component: 'Modal', trigger: 'open_btn'},
+                {id: 'open_btn', component: 'Text', text: 'Open'},
+              ],
+            },
+          },
+        ]),
+      );
+
+      await service.submitPrompt('Rewrite the modal in A2UI v1.0', [], {
+        componentComments: [
+          {
+            surfaceId: 'legacy-surface',
+            componentId: 'root',
+            componentType: 'Modal',
+            text: 'Rename trigger text',
+          },
+        ],
+      });
+
+      const sentUserMessage = llmClientMock.chatStream.mock.calls[0][0].at(-1);
+      expect(sentUserMessage?.role).toBe(MessageRole.USER);
+      expect(sentUserMessage?.content).toContain(
+        '"open_btn" ("Text"): {"id":"open_btn","component":"Text","text":"Open"}',
+      );
+    });
+
+    it('falls back to mergedActiveCatalog when the draft protocol version has no announced catalogs', async () => {
+      const primaryV10Catalog: CatalogJson = {
+        $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        protocolVersion: '1.0',
+        components: {
+          Text: {type: 'object', properties: {text: {type: 'string'}}},
+        },
+      };
+      const secondaryV10Catalog: CatalogJson = {
+        $id: 'https://example.com/custom-v10-catalog.json',
+        protocolVersion: '1.0',
+        components: {
+          CustomWrapper: {
+            properties: {
+              inner: {
+                $ref: 'https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentId',
+              },
+            },
+          },
+        },
+      };
+      activeCatalogSignal.set(primaryV10Catalog);
+      activeCatalogsSignal.set([primaryV10Catalog, secondaryV10Catalog]);
+      activeProtocolVersionSignal.set('v1.0');
+      stateSyncMock.activeDraftSignal.set(
+        JSON.stringify([
+          {
+            version: 'v0.9',
+            createSurface: {
+              surfaceId: 'legacy-surface',
+              catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+            },
+          },
+          {
+            version: 'v0.9',
+            updateComponents: {
+              surfaceId: 'legacy-surface',
+              components: [
+                {id: 'wrap', component: 'CustomWrapper', inner: 'leaf'},
+                {id: 'leaf', component: 'Text', text: 'Nested'},
+              ],
+            },
+          },
+        ]),
+      );
+
+      await service.submitPrompt('Update wrapper', [], {
+        componentComments: [
+          {
+            surfaceId: 'legacy-surface',
+            componentId: 'wrap',
+            componentType: 'CustomWrapper',
+            text: 'Adjust padding',
+          },
+        ],
+      });
+
+      const sentUserMessage = llmClientMock.chatStream.mock.calls[0][0].at(-1);
+      expect(sentUserMessage?.role).toBe(MessageRole.USER);
+      expect(sentUserMessage?.content).toContain(
+        '"leaf" ("Text"): {"id":"leaf","component":"Text","text":"Nested"}',
+      );
+    });
+
+    it('replays expanded llmContent for a previous comment-only turn on follow-up turns', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      };
+      stateSyncMock.activeDraftSignal.set(
+        v09Draft([
+          {id: 'root', component: 'Column', children: ['cta_btn']},
+          {id: 'cta_btn', component: 'Button', child: 'cta_label'},
+          {id: 'cta_label', component: 'Text', text: 'Search Cars'},
+        ]),
+      );
+
+      await service.submitPrompt('', [], {
+        componentComments: [comment],
+      });
+      await service.submitPrompt('Also make the button full width');
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(2);
+      const firstHistoryTurn = chatStateMock.chatHistory()[0];
+      expect(firstHistoryTurn).toEqual(
+        expect.objectContaining({
+          role: MessageRole.USER,
+          content: '',
+          componentComments: [comment],
+        }),
+      );
+      const secondTurnMessages = llmClientMock.chatStream.mock.calls[1][0];
+      const replayedFirstUserTurn = secondTurnMessages.find(
+        m => m.role === MessageRole.USER && m.content.includes('## Component Comments'),
+      );
+      expect(replayedFirstUserTurn?.content).toContain('Comment: Change the label to Book Now');
+      expect(replayedFirstUserTurn?.content).toContain(
+        'Current component: {"id":"cta_btn","component":"Button","child":"cta_label"}',
+      );
+      expect(secondTurnMessages.at(-1)?.content).toBe('Also make the button full width');
+    });
+
+    it('excludes failed and cancelled commented turns from subsequent LLM requests', async () => {
+      const failedComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Failed comment note',
+      };
+      const cancelledComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Cancelled comment note',
+      };
+      stateSyncMock.activeDraftSignal.set(
+        v09Draft([{id: 'cta_btn', component: 'Button', child: 'cta_label'}]),
+      );
+
+      llmClientMock.chatStream.mockRejectedValueOnce(new Error('HTTP 504 Gateway Timeout'));
+      await service.submitPrompt('', [], {
+        componentComments: [failedComment],
+      });
+
+      const cancellable = createStreamAwaitingCancel();
+      llmClientMock.chatStream.mockResolvedValueOnce(cancellable.response);
+      const cancelledSubmission = service.submitPrompt('Refine cancelled button', [], {
+        componentComments: [cancelledComment],
+      });
+      await cancellable.started;
+      service.cancelActiveStream();
+      await cancelledSubmission;
+
+      await service.submitPrompt('Add a subtitle');
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(3);
+      const followUpMessages = llmClientMock.chatStream.mock.calls[2][0];
+      expect(followUpMessages.some(m => m.content.includes('Failed comment note'))).toBe(false);
+      expect(followUpMessages.some(m => m.content.includes('Cancelled comment note'))).toBe(false);
+      expect(followUpMessages.some(m => m.content.includes('Refine cancelled button'))).toBe(false);
+      expect(followUpMessages.at(-1)?.content).toBe('Add a subtitle');
+    });
+
+    it('preserves componentComments on visible unsupported-request refusals while omitting them from later LLM requests', async () => {
+      const v10OnlyCatalog: CatalogJson = {
+        $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        protocolVersion: '1.0',
+        components: {Text: {type: 'object'}},
+      };
+      activeCatalogSignal.set(v10OnlyCatalog);
+      activeCatalogsSignal.set([v10OnlyCatalog]);
+      activeProtocolVersionSignal.set('v1.0');
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Use v0.9 button style',
+      };
+
+      await service.submitPrompt('Build a v0.9 form', [], {
+        componentComments: [comment],
+      });
+
+      expect(llmClientMock.chatStream).not.toHaveBeenCalled();
+      const historyAfterRefusal = chatStateMock.chatHistory();
+      expect(historyAfterRefusal[0]).toEqual(
+        expect.objectContaining({
+          role: MessageRole.USER,
+          content: 'Build a v0.9 form',
+          componentComments: [comment],
+        }),
+      );
+      expect(historyAfterRefusal[1]).toEqual(
+        expect.objectContaining({
+          role: MessageRole.MODEL,
+          isRefusal: true,
+        }),
+      );
+
+      const v10Response =
+        '{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Text","text":"Hi"}]}}';
+      llmClientMock.chatStream = vi.fn(async () => ({
+        contentStream: createMockStream([v10Response]),
+        complete: Promise.resolve(v10Response),
+      }));
+
+      await service.submitPrompt('Build a login form');
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(1);
+      const [nextMessages] = llmClientMock.chatStream.mock.calls[0];
+      expect(nextMessages.some(m => m.content.includes('Build a v0.9 form'))).toBe(false);
+      expect(nextMessages.some(m => m.content.includes('Use v0.9 button style'))).toBe(false);
+      expect(nextMessages.some(m => m.content === 'Build a login form')).toBe(true);
     });
   });
 });

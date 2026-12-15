@@ -80,6 +80,21 @@ export const ROOT_COMPONENT_ID = 'root';
 /** Upper bound on expanded nodes (shared references can multiply nodes). */
 const MAX_NODES = 5000;
 
+/** Upper bound on descendant component definitions included for targeted prompt context. */
+const MAX_SUBTREE_DESCENDANTS = 25;
+
+/**
+ * Snapshot of a component definition and its reachable descendant definitions within a surface.
+ */
+export interface SurfaceComponentSubtree {
+  /** Current definition of the target component, or null if not defined in the surface. */
+  readonly component: Record<string, unknown> | null;
+  /** Unique reachable descendant component definitions in pre-order (excluding the target). */
+  readonly descendants: ReadonlyArray<Record<string, unknown>>;
+  /** True if additional reachable descendants were omitted due to the context cap. */
+  readonly truncated: boolean;
+}
+
 const COMPONENT_ID_DEF = 'ComponentId';
 const CHILD_DEF = 'Child';
 const CHILD_LIST_DEF = 'ChildList';
@@ -431,6 +446,61 @@ export function getSurfaceComponent(
   componentId: string,
 ): Record<string, unknown> | null {
   return collectSurfaces(messages).get(surfaceId)?.components.get(componentId) ?? null;
+}
+
+/** Options for {@link getSurfaceComponentSubtree}. */
+export interface SurfaceComponentSubtreeOptions {
+  /** Active catalog used to discover component reference slots, or null for fallback slots. */
+  readonly catalog?: Catalog | null;
+  /** Component IDs (and their subtrees) omitted from the returned target and descendants. */
+  readonly excludeIds?: ReadonlySet<string>;
+}
+
+/**
+ * Returns the definition of component [componentId] in [surfaceId] along with its
+ * unique reachable descendant component definitions in pre-order (cycle-safe and
+ * capped at {@link MAX_SUBTREE_DESCENDANTS}). Component IDs in `options.excludeIds`
+ * (and their subtrees) are omitted from both the target and descendants.
+ */
+export function getSurfaceComponentSubtree(
+  messages: readonly unknown[],
+  surfaceId: string,
+  componentId: string,
+  options: SurfaceComponentSubtreeOptions = {},
+): SurfaceComponentSubtree {
+  const {catalog = null, excludeIds} = options;
+  if (excludeIds?.has(componentId)) {
+    return {component: null, descendants: [], truncated: false};
+  }
+  const state = collectSurfaces(messages).get(surfaceId);
+  const component = state?.components.get(componentId) ?? null;
+  if (!state || !component) {
+    return {component: null, descendants: [], truncated: false};
+  }
+
+  const schema = referenceSchemaFor(catalog);
+  const visited = new Set<string>([componentId]);
+  const descendants: Array<Record<string, unknown>> = [];
+  let truncated = false;
+
+  const walk = (current: ComponentRecord) => {
+    for (const ref of referencesOf(current, schema)) {
+      if (visited.has(ref.id) || excludeIds?.has(ref.id)) continue;
+      visited.add(ref.id);
+      const child = state.components.get(ref.id);
+      if (!child) continue;
+      if (descendants.length >= MAX_SUBTREE_DESCENDANTS) {
+        truncated = true;
+        return;
+      }
+      descendants.push(child);
+      walk(child);
+      if (truncated) return;
+    }
+  };
+
+  walk(component);
+  return {component, descendants, truncated};
 }
 
 function replaceLastMatchingComponent(
