@@ -139,6 +139,10 @@ export declare interface BridgeMessage {
    * Capability flag announced on RENDERER_READY when the bridge accepts HIGHLIGHT_COMPONENT.
    * Indicates bridge protocol support rather than a guarantee that the attached renderer stamps
    * `data-a2ui-id` host attributes; unmatched components simply draw no overlay.
+   *
+   * Surface-scoped highlighting via `data-a2ui-id` assumes the renderer displays only the single
+   * surface passed to `RendererConfig.onSurfaceReady`; newest-surface and multi-surface renderers
+   * are not disambiguated until surface containers carry a surface marker.
    */
   supportsHighlight?: boolean;
   /** Extensible custom properties. */
