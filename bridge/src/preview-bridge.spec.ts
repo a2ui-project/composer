@@ -4186,14 +4186,14 @@ describe('PreviewBridge Core API Runtime', () => {
     let hostChild: HTMLElement;
     let activeConnection: {unsubscribe(): void} | null = null;
 
-    function attachMockRenderer(processMessages = vi.fn()) {
+    function attachMockRenderer(processMessages = vi.fn(), onSurfaceReady = vi.fn()) {
       activeConnection = bridge.attachRenderer(
         {processMessages},
         {
           surfaceGroup: {
             onSurfaceCreated: {subscribe: vi.fn().mockReturnValue({unsubscribe: vi.fn()})},
           } as unknown as SurfaceGroupLike,
-          onSurfaceReady: vi.fn(),
+          onSurfaceReady,
         },
       );
       return activeConnection;
@@ -4417,6 +4417,70 @@ describe('PreviewBridge Core API Runtime', () => {
       vi.runAllTimers();
 
       expect(overlays()).toHaveLength(0);
+    });
+
+    it.each<[string, number]>([
+      ['s1', 0],
+      ['s2', 1],
+    ])(
+      'resolves a create-delete-create batch to s2 (highlighting %s produces %i overlays)',
+      (surfaceId, expectedOverlays) => {
+        const onSurfaceReady = vi.fn();
+        attachMockRenderer(vi.fn(), onSurfaceReady);
+        vi.useFakeTimers();
+        dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, [
+          ...createSurfacePayload('s1'),
+          {version: 'v0.9', deleteSurface: {surfaceId: 's1'}},
+          ...createSurfacePayload('s2'),
+        ]);
+        vi.runAllTimers();
+
+        dispatchParentMessage(PreviewBridgeMessageType.HIGHLIGHT_COMPONENT, {
+          surfaceId,
+          componentId: 'title',
+        });
+
+        expect(onSurfaceReady).toHaveBeenCalledTimes(1);
+        expect(onSurfaceReady).toHaveBeenCalledWith('s2');
+        expect(overlays()).toHaveLength(expectedOverlays);
+      },
+    );
+
+    it('does not re-delete surfaces already removed by incremental deleteSurface on reset', () => {
+      const processMessages = vi.fn();
+      attachMockRenderer(processMessages);
+      renderSurfaces('s1');
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, [
+        {version: 'v0.9', deleteSurface: {surfaceId: 's1'}},
+      ]);
+      vi.runAllTimers();
+      processMessages.mockClear();
+
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, null);
+
+      expect(processMessages).not.toHaveBeenCalled();
+    });
+
+    it('tracks only surviving surfaces for reset when a batch deletes and recreates surfaces', () => {
+      const processMessages = vi.fn();
+      attachMockRenderer(processMessages);
+      vi.useFakeTimers();
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, [
+        ...createSurfacePayload('s1'),
+        {version: 'v0.9', deleteSurface: {surfaceId: 's1'}},
+        ...createSurfacePayload('s1'),
+        ...createSurfacePayload('s2'),
+        {version: 'v0.9', deleteSurface: {surfaceId: 's2'}},
+      ]);
+      vi.runAllTimers();
+      processMessages.mockClear();
+
+      dispatchParentMessage(PreviewBridgeMessageType.RENDER_A2UI, null);
+
+      expect(processMessages).toHaveBeenCalledTimes(1);
+      expect(processMessages).toHaveBeenCalledWith([
+        {version: 'v0.9', deleteSurface: {surfaceId: 's1'}},
+      ]);
     });
 
     it('removes the highlight overlay container when the renderer detaches', () => {

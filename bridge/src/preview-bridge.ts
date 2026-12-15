@@ -1166,20 +1166,15 @@ export class PreviewBridge {
         (item: unknown) => item && typeof item === 'object' && 'createSurface' in item,
       ) as CreateSurfaceCommand[];
 
-      let hasCreateSurface = false;
-      let firstSurfaceId: string | undefined;
-
       for (const cmd of createSurfaceCommands) {
         const createSurface = cmd.createSurface;
         if (createSurface) {
-          hasCreateSurface = true;
           const catalogId = createSurface.catalogId;
           if (catalogId) {
             this.notifyCatalogResolved(catalogId);
           }
           const surfaceId = createSurface.surfaceId;
           if (surfaceId) {
-            firstSurfaceId ??= surfaceId;
             // Proactively clear any pre-existing instance of this surface in the
             // renderer processor to prevent "Surface <surfaceId> already exists"
             // collisions upon recreate.
@@ -1241,25 +1236,29 @@ export class PreviewBridge {
       }
 
       if (rendered) {
-        if (hasCreateSurface && firstSurfaceId) {
-          this.activeRenderer.renderedSurfaceId = firstSurfaceId;
-          this.activeRenderer.config.onSurfaceReady(firstSurfaceId);
+        const survivingCreated = new Set<string>();
+        for (const item of payload) {
+          if (!item || typeof item !== 'object') continue;
+          const record = item as RenderA2uiItem;
+          const createdSurfaceId = record.createSurface?.surfaceId;
+          const deletedSurfaceId = record.deleteSurface?.surfaceId;
+          if (createdSurfaceId) {
+            survivingCreated.add(createdSurfaceId);
+            this.activeRenderer.activeSurfaceIds.add(createdSurfaceId);
+          } else if (deletedSurfaceId) {
+            survivingCreated.delete(deletedSurfaceId);
+            this.activeRenderer.activeSurfaceIds.delete(deletedSurfaceId);
+          }
         }
-        const renderedSurfaceId = this.activeRenderer.renderedSurfaceId;
-        if (renderedSurfaceId !== null) {
-          let deletedRenderedSurface = false;
-          for (const item of payload) {
-            if (!item || typeof item !== 'object') continue;
-            const record = item as RenderA2uiItem;
-            if (record.createSurface?.surfaceId === renderedSurfaceId) {
-              deletedRenderedSurface = false;
-            } else if (record.deleteSurface?.surfaceId === renderedSurfaceId) {
-              deletedRenderedSurface = true;
-            }
-          }
-          if (deletedRenderedSurface) {
-            this.activeRenderer.renderedSurfaceId = null;
-          }
+        const nextRenderedSurfaceId = survivingCreated.values().next().value;
+        if (nextRenderedSurfaceId) {
+          this.activeRenderer.renderedSurfaceId = nextRenderedSurfaceId;
+          this.activeRenderer.config.onSurfaceReady(nextRenderedSurfaceId);
+        } else if (
+          this.activeRenderer.renderedSurfaceId !== null &&
+          !this.activeRenderer.activeSurfaceIds.has(this.activeRenderer.renderedSurfaceId)
+        ) {
+          this.activeRenderer.renderedSurfaceId = null;
         }
         // Report readiness once the renderer's first content reaches the DOM (forced there,
         // because readiness changes even when dimensions don't).
