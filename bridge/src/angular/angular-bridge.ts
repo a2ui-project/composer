@@ -31,12 +31,12 @@ import {
   A2uiRendererService,
   A2UI_RENDERER_CONFIG,
   MarkdownRenderer,
+  provideA2UI,
   provideMarkdownRenderer,
-  UniversalOnlyComponent,
-} from '@a2ui/angular/v0_9';
+  type RendererConfiguration,
+} from '@a2ui/angular';
 import {
   a2uiBridge,
-  isV1ProtocolVersion,
   ThemePreference,
   RendererProcessor,
   SurfaceStateSubscription,
@@ -55,38 +55,6 @@ export interface AngularSandboxOptions {
   onThemeChange?: (theme: ThemePreference) => void;
   /** Optional callback to retrieve the renderer's demos. */
   getDemos?: () => Promise<Demo[]>;
-  /**
-   * Optional flag to mount Web Component / Custom Element implementations when available.
-   * Defaults to `true` when any registered catalog uses protocolVersion 1.0 or registers
-   * Web-Component-only implementations (`UniversalOnlyComponent`), and `false` otherwise.
-   */
-  useUniversalComponents?: boolean;
-}
-
-/**
- * Detects whether a resolved catalog requires `useUniversalComponents: true` in `@a2ui/angular`
- * (e.g., v1.0 `BasicCatalog` whose entries mount Custom Elements with `UniversalOnlyComponent` placeholders).
- */
-function catalogRequiresUniversalComponents(catalog: unknown): boolean {
-  if (!catalog || typeof catalog !== 'object') return false;
-  const record = catalog as {
-    protocolVersion?: unknown;
-    components?: unknown;
-  };
-  if (isV1ProtocolVersion(record.protocolVersion)) {
-    return true;
-  }
-  if (record.components instanceof Map) {
-    for (const entry of record.components.values()) {
-      if (entry && typeof entry === 'object' && 'tagName' in entry) {
-        const comp = (entry as {component?: unknown}).component;
-        if (!comp || comp === UniversalOnlyComponent) {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
 }
 
 /**
@@ -265,7 +233,7 @@ export function provideA2uiSandbox(
     (c): c is Type<unknown> => typeof c === 'function',
   ) as Provider[];
 
-  const providers: Provider[] = [
+  const providers: Array<Provider | EnvironmentProviders> = [
     A2uiRendererService,
     {
       provide: A2uiSandboxConnection,
@@ -273,29 +241,22 @@ export function provideA2uiSandbox(
     },
     ...classProviders,
     provideMarkdownRenderer(options?.markdownRendererFn),
-    {
-      provide: A2UI_RENDERER_CONFIG,
-      useFactory: () => {
-        const resolvedCatalogs = catalogs.map(entry =>
-          typeof entry === 'function' ? inject(entry as Type<unknown>) : entry,
-        );
-        const useUniversalComponents =
-          options?.useUniversalComponents ??
-          resolvedCatalogs.some(catalogRequiresUniversalComponents);
-        return {
-          catalogs: resolvedCatalogs,
-          ...(useUniversalComponents ? {useUniversalComponents: true} : {}),
-          actionHandler: (action: unknown) => {
-            a2uiBridge.sendAction(action);
+    provideA2UI(() => {
+      const resolvedCatalogs = catalogs.map(entry =>
+        typeof entry === 'function' ? inject(entry as Type<unknown>) : entry,
+      );
+      return {
+        catalogs: resolvedCatalogs as RendererConfiguration['catalogs'],
+        actionHandler: action => {
+          a2uiBridge.sendAction(action);
+        },
+        processorOptions: {
+          outboundListener: msg => {
+            a2uiBridge.sendOutboundMessage(msg);
           },
-          processorOptions: {
-            outboundListener: (msg: unknown) => {
-              a2uiBridge.sendOutboundMessage(msg);
-            },
-          },
-        };
-      },
-    },
+        },
+      };
+    }),
   ];
   return makeEnvironmentProviders(providers);
 }

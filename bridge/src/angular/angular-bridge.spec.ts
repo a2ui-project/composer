@@ -22,7 +22,7 @@ import {getTestBed, TestBed} from '@angular/core/testing';
 import {Component, Type, inject} from '@angular/core';
 import {BrowserTestingModule, platformBrowserTesting} from '@angular/platform-browser/testing';
 import {A2uiSandboxConnection, provideA2uiSandbox} from './angular-bridge';
-import {A2UI_RENDERER_CONFIG, A2uiRendererService, MarkdownRenderer} from '@a2ui/angular/v0_9';
+import {A2UI_RENDERER_CONFIG, A2uiRendererService, MarkdownRenderer} from '@a2ui/angular';
 import {a2uiBridge} from '../preview-bridge';
 import {Catalog, ComponentApi, A2uiClientAction, A2uiMessage} from '@a2ui/web_core/v0_9';
 
@@ -511,7 +511,7 @@ describe('Angular Sandbox Connection Spec', () => {
     connection.ngOnDestroy();
   });
 
-  it('passes resolved catalogs to attachRenderer and enables useUniversalComponents automatically for v1.0 BasicCatalog + McpFunctionsCatalog', async () => {
+  it('passes resolved v1.0 BasicCatalog and McpFunctionsCatalog to attachRenderer and serves them on GET_CATALOG', async () => {
     const {BasicCatalog} = await import('@a2ui/angular');
     const {createMcpFunctionsCatalog, MCP_FUNCTIONS_CATALOG_ID} =
       await import('../mcp/v1-0-mcp-catalog');
@@ -532,13 +532,10 @@ describe('Angular Sandbox Connection Spec', () => {
     });
 
     const attachSpy = vi.spyOn(a2uiBridge, 'attachRenderer');
-    const config = TestBed.inject(A2UI_RENDERER_CONFIG) as {
-      catalogs: unknown[];
-      useUniversalComponents?: boolean;
-    };
+    const config = TestBed.inject(A2UI_RENDERER_CONFIG);
     const connInstance = TestBed.inject(A2uiSandboxConnection);
 
-    expect(config.useUniversalComponents).toBe(true);
+    expect(config.catalogs).toHaveLength(2);
     expect(attachSpy).toHaveBeenCalled();
     const attachConfig = attachSpy.mock.lastCall![1];
     expect(attachConfig.catalogs).toHaveLength(2);
@@ -563,85 +560,6 @@ describe('Angular Sandbox Connection Spec', () => {
     expect(catalogsPayload[1]?.['catalogId']).toBe(MCP_FUNCTIONS_CATALOG_ID);
 
     connInstance.ngOnDestroy();
-  });
-
-  it('leaves useUniversalComponents false by default for v0.9 Angular catalogs unless explicitly overridden', () => {
-    const v09Catalog = {
-      id: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
-      protocolVersion: '0.9',
-      components: new Map(),
-    };
-    const mockRendererService = {
-      surfaceGroup: {
-        onSurfaceCreated: {subscribe: vi.fn().mockReturnValue({unsubscribe: vi.fn()})},
-      },
-      processMessages: vi.fn(),
-    };
-
-    TestBed.configureTestingModule({
-      providers: [
-        provideA2uiSandbox([v09Catalog]),
-        {provide: A2uiRendererService, useValue: mockRendererService},
-      ],
-    });
-
-    const config = TestBed.inject(A2UI_RENDERER_CONFIG) as {
-      useUniversalComponents?: boolean;
-    };
-    expect(Boolean(config.useUniversalComponents)).toBe(false);
-  });
-
-  it('detects UniversalOnlyComponent by identity even if component name is minified', async () => {
-    const {UniversalOnlyComponent} = await import('@a2ui/angular/v0_9');
-    const minifiedCatalog = {
-      id: 'minified-cat',
-      components: new Map([['text', {tagName: 'a2ui-text', component: UniversalOnlyComponent}]]),
-    };
-    const mockRendererService = {
-      surfaceGroup: {
-        onSurfaceCreated: {subscribe: vi.fn().mockReturnValue({unsubscribe: vi.fn()})},
-      },
-      processMessages: vi.fn(),
-    };
-
-    TestBed.configureTestingModule({
-      providers: [
-        provideA2uiSandbox([minifiedCatalog]),
-        {provide: A2uiRendererService, useValue: mockRendererService},
-      ],
-    });
-
-    const config = TestBed.inject(A2UI_RENDERER_CONFIG) as {
-      catalogs: unknown[];
-      useUniversalComponents?: boolean;
-    };
-    expect(config.useUniversalComponents).toBe(true);
-  });
-
-  it('does not treat an unrelated component named UniversalOnlyComponent as universal-only', () => {
-    class UniversalOnlyComponent {}
-    const unrelatedCatalog = {
-      id: 'unrelated-cat',
-      components: new Map([['text', {tagName: 'a2ui-text', component: UniversalOnlyComponent}]]),
-    };
-    const mockRendererService = {
-      surfaceGroup: {
-        onSurfaceCreated: {subscribe: vi.fn().mockReturnValue({unsubscribe: vi.fn()})},
-      },
-      processMessages: vi.fn(),
-    };
-
-    TestBed.configureTestingModule({
-      providers: [
-        provideA2uiSandbox([unrelatedCatalog]),
-        {provide: A2uiRendererService, useValue: mockRendererService},
-      ],
-    });
-
-    const config = TestBed.inject(A2UI_RENDERER_CONFIG) as {
-      useUniversalComponents?: boolean;
-    };
-    expect(Boolean(config.useUniversalComponents)).toBe(false);
   });
 
   it('forwards callAgentFunction on the attached processor to rendererService.callAgentFunction', async () => {
