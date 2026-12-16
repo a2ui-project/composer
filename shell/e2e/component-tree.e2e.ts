@@ -139,7 +139,7 @@ test.describe('Component Tree Panel', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('highlights the preview component on hover and focus and clears when unhovered or blurred', async ({
+  test('highlights the preview component on hover and focus and clears on unhover, blur, or Escape', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -154,9 +154,17 @@ test.describe('Component Tree Panel', () => {
     await dockComponentTreeRight(page);
     await expect(searchButton).toBeVisible();
 
-    // TODO: Remove this fallback once renderer hosts stamp data-a2ui-id on rendered components.
+    // TODO(https://github.com/a2ui-project/a2ui/pull/4445, https://github.com/a2ui-project/a2ui/pull/4449):
+    // Remove this fallback and expand highlight E2E coverage to Lit, React Basic, and v0.9
+    // once updated renderer packages stamp data-a2ui-id on rendered components.
     await searchButton.evaluate(button => {
-      if (document.querySelector('[data-a2ui-id="book_button"]')) return;
+      let node: Node | null = button;
+      while (node) {
+        if (node instanceof Element && node.getAttribute('data-a2ui-id') === 'book_button') {
+          return;
+        }
+        node = node instanceof ShadowRoot ? node.host : node.parentNode;
+      }
       button.setAttribute('data-a2ui-id', 'book_button');
     });
 
@@ -193,6 +201,11 @@ test.describe('Component Tree Panel', () => {
     await expect(overlays.first()).toContainText('Button #book_button');
 
     await bookButtonRow.blur();
+    await expect(overlays).toHaveCount(0);
+
+    await bookButtonRow.focus();
+    await expect(overlays).toHaveCount(1);
+    await page.keyboard.press('Escape');
     await expect(overlays).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
