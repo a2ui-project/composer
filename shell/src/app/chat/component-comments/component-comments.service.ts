@@ -15,6 +15,7 @@
  */
 
 import {computed, inject, Injectable, linkedSignal, signal} from '@angular/core';
+import {stripPrototypePollutionKeys} from 'a2ui-bridge';
 import {Observable, Subject} from 'rxjs';
 import {getSurfaceComponentSubtree} from '../../debug/component-tree/component-tree-builder';
 import {Catalog} from '../../storage/models/catalog-storage.model';
@@ -23,11 +24,7 @@ import {
   escapeJsonForCodeFence,
   quoteCatalogValue,
 } from '../chat-prompt-factory/prompt-strategy-helpers';
-import {isMockRulesBlock, sanitizeComponentValue} from '../chat-service/v0-9-draft-strategy';
 import {StateSync} from '../state-sync/state-sync';
-
-const MOCK_RULES_CONTAINER = 'mock_rules_container';
-const EXCLUDED_COMMENT_COMPONENT_IDS: ReadonlySet<string> = new Set([MOCK_RULES_CONTAINER]);
 
 /**
  * A pending user comment anchored to a specific A2UI component definition,
@@ -103,16 +100,11 @@ export function formatComponentCommentsPrompt({
   }
 
   const parsedDraft = draft.trim() ? tryParseJsonArray(draft) : null;
-  const draftMessages = parsedDraft?.success
-    ? parsedDraft.data.filter(block => !isMockRulesBlock(block))
-    : null;
+  const draftMessages = parsedDraft?.success ? parsedDraft.data : null;
 
   const formattedEntries = activeComments.map((comment, index) => {
     const subtree = draftMessages
-      ? getSurfaceComponentSubtree(draftMessages, comment.surfaceId, comment.componentId, {
-          catalog,
-          excludeIds: EXCLUDED_COMMENT_COMPONENT_IDS,
-        })
+      ? getSurfaceComponentSubtree(draftMessages, comment.surfaceId, comment.componentId, catalog)
       : null;
     const rawComponent = subtree?.component ?? null;
     const liveType =
@@ -134,7 +126,7 @@ export function formatComponentCommentsPrompt({
 
     if (subtree && rawComponent) {
       lines.push(
-        `   Current component: ${serializePromptJson(sanitizeComponentValue(rawComponent))}`,
+        `   Current component: ${serializePromptJson(stripPrototypePollutionKeys(rawComponent))}`,
       );
       if (subtree.descendants.length > 0) {
         lines.push('   Descendant components:');
@@ -146,7 +138,7 @@ export function formatComponentCommentsPrompt({
               ? ` (${quoteCatalogValue(descendant['component'])})`
               : '';
           lines.push(
-            `   - ${descIdLiteral}${descType}: ${serializePromptJson(sanitizeComponentValue(descendant))}`,
+            `   - ${descIdLiteral}${descType}: ${serializePromptJson(stripPrototypePollutionKeys(descendant))}`,
           );
         }
         if (subtree.truncated) {

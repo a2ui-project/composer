@@ -448,30 +448,17 @@ export function getSurfaceComponent(
   return collectSurfaces(messages).get(surfaceId)?.components.get(componentId) ?? null;
 }
 
-/** Options for {@link getSurfaceComponentSubtree}. */
-export interface SurfaceComponentSubtreeOptions {
-  /** Active catalog used to discover component reference slots, or null for fallback slots. */
-  readonly catalog?: Catalog | null;
-  /** Component IDs (and their subtrees) omitted from the returned target and descendants. */
-  readonly excludeIds?: ReadonlySet<string>;
-}
-
 /**
  * Returns the definition of component [componentId] in [surfaceId] along with its
  * unique reachable descendant component definitions in pre-order (cycle-safe and
- * capped at {@link MAX_SUBTREE_DESCENDANTS}). Component IDs in `options.excludeIds`
- * (and their subtrees) are omitted from both the target and descendants.
+ * capped at {@link MAX_SUBTREE_DESCENDANTS}).
  */
 export function getSurfaceComponentSubtree(
   messages: readonly unknown[],
   surfaceId: string,
   componentId: string,
-  options: SurfaceComponentSubtreeOptions = {},
+  catalog: Catalog | null = null,
 ): SurfaceComponentSubtree {
-  const {catalog = null, excludeIds} = options;
-  if (excludeIds?.has(componentId)) {
-    return {component: null, descendants: [], truncated: false};
-  }
   const state = collectSurfaces(messages).get(surfaceId);
   const component = state?.components.get(componentId) ?? null;
   if (!state || !component) {
@@ -485,7 +472,7 @@ export function getSurfaceComponentSubtree(
 
   const walk = (current: ComponentRecord) => {
     for (const ref of referencesOf(current, schema)) {
-      if (visited.has(ref.id) || excludeIds?.has(ref.id)) continue;
+      if (visited.has(ref.id)) continue;
       visited.add(ref.id);
       const child = state.components.get(ref.id);
       if (!child) continue;

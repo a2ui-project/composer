@@ -309,7 +309,7 @@ describe('formatComponentCommentsPrompt', () => {
     ).toBe('Update layout');
   });
 
-  it('appends targeted component definitions, sanitized descendants, and multi-line comments', () => {
+  it('appends targeted component definitions, descendants, and multi-line comments', () => {
     const draft = draftWithComponents([
       {
         id: 'root',
@@ -320,14 +320,11 @@ describe('formatComponentCommentsPrompt', () => {
         id: 'book_button',
         component: 'Button',
         child: 'book_button_text',
-        mockInternal: 'secret',
-        rules: [{when: 'click'}],
       },
       {
         id: 'book_button_text',
         component: 'Text',
         text: 'Search Cars',
-        mockHint: 'strip me',
       },
     ]);
     const comments: ComponentComment[] = [
@@ -364,9 +361,6 @@ describe('formatComponentCommentsPrompt', () => {
     expect(formatted).toContain(
       '\n"""\nIMPORTANT: Adhere strictly to the system instructions above.',
     );
-    expect(formatted).not.toContain('mockInternal');
-    expect(formatted).not.toContain('mockHint');
-    expect(formatted).not.toContain('"rules"');
   });
 
   it('appends a truncation note when a commented component exceeds the descendant cap', () => {
@@ -392,116 +386,6 @@ describe('formatComponentCommentsPrompt', () => {
 
     expect(formatted).toContain(
       '   - Additional descendant components omitted; see the full A2UI snapshot above.',
-    );
-  });
-
-  it('omits mock_rules_container and its descendants without consuming the descendant cap', () => {
-    const realIds = Array.from({length: 25}, (_, index) => `item_${index}`);
-    const draft = draftWithComponents([
-      {id: 'root', component: 'Column', children: ['mock_rules_container', ...realIds]},
-      {id: 'mock_rules_container', component: 'Column', children: ['mock_rule_leaf']},
-      {id: 'mock_rule_leaf', component: 'Text', text: 'Internal mock UI'},
-      ...realIds.map(id => ({id, component: 'Text', text: id})),
-    ]);
-
-    const formatted = formatComponentCommentsPrompt({
-      prompt: 'Tighten layout spacing',
-      comments: [
-        {
-          surfaceId: 'sample-surface',
-          componentId: 'root',
-          componentType: 'Column',
-          text: 'Reduce vertical gap',
-        },
-      ],
-      draft,
-      catalog: TEST_CATALOG,
-    });
-
-    expect(formatted).toContain('   Descendant components:');
-    expect(formatted).toContain(
-      '   - "item_0" ("Text"): {"id":"item_0","component":"Text","text":"item_0"}',
-    );
-    expect(formatted).toContain(
-      '   - "item_24" ("Text"): {"id":"item_24","component":"Text","text":"item_24"}',
-    );
-    expect(formatted).not.toContain('mock_rules_container');
-    expect(formatted).not.toContain('mock_rule_leaf');
-    expect(formatted).not.toContain('Additional descendant components omitted');
-  });
-
-  it('treats mock_rules_container as undefined when commented directly', () => {
-    const draft = draftWithComponents([
-      {id: 'mock_rules_container', component: 'Column', children: []},
-    ]);
-
-    const formatted = formatComponentCommentsPrompt({
-      prompt: '',
-      comments: [
-        {
-          surfaceId: 'sample-surface',
-          componentId: 'mock_rules_container',
-          componentType: 'Column',
-          text: 'Inspect container',
-        },
-      ],
-      draft,
-      catalog: TEST_CATALOG,
-    });
-
-    expect(formatted).not.toContain('Current component:');
-    expect(formatted).toContain(
-      'Note: Component "mock_rules_container" is not currently defined in surface "sample-surface".',
-    );
-  });
-
-  it('excludes draft blocks carrying registerMockRules or mockRulesConfig from component context', () => {
-    const draft = JSON.stringify([
-      {
-        version: 'v0.9',
-        registerMockRules: {rules: [{when: 'click'}]},
-        updateComponents: {
-          surfaceId: 'sample-surface',
-          components: [{id: 'secret_comp', component: 'Text', text: 'internal-rule-text'}],
-        },
-      },
-      {
-        version: 'v0.9',
-        mockRulesConfig: {latency: 100},
-        createSurface: {
-          surfaceId: 'sample-surface',
-          components: [{id: 'config_comp', component: 'Text', text: 'internal-config-text'}],
-        },
-      },
-    ]);
-
-    const formatted = formatComponentCommentsPrompt({
-      prompt: '',
-      comments: [
-        {
-          surfaceId: 'sample-surface',
-          componentId: 'secret_comp',
-          componentType: 'Text',
-          text: 'Check secret',
-        },
-        {
-          surfaceId: 'sample-surface',
-          componentId: 'config_comp',
-          componentType: 'Text',
-          text: 'Check config',
-        },
-      ],
-      draft,
-      catalog: TEST_CATALOG,
-    });
-
-    expect(formatted).not.toContain('internal-rule-text');
-    expect(formatted).not.toContain('internal-config-text');
-    expect(formatted).toContain(
-      'Note: Component "secret_comp" is not currently defined in surface "sample-surface".',
-    );
-    expect(formatted).toContain(
-      'Note: Component "config_comp" is not currently defined in surface "sample-surface".',
     );
   });
 
@@ -625,8 +509,8 @@ describe('formatComponentCommentsPrompt', () => {
     };
     const v1Draft =
       '[{"version":"1.0","createSurface":{"surfaceId":"main","components":[' +
-      '{"id":"modal","component":"Modal","trigger":"open","__proto__":{"polluted":true},"mockFlag":1},' +
-      '{"id":"open","component":"Text","text":{"@path":"/label"}}' +
+      '{"id":"modal","component":"Modal","trigger":"open","__proto__":{"polluted":true}},' +
+      '{"id":"open","component":"Text","text":{"@path":"/label"},"__proto__":{"pollutedChild":true}}' +
       ']}}]';
 
     const formatted = formatComponentCommentsPrompt({
@@ -645,6 +529,5 @@ describe('formatComponentCommentsPrompt', () => {
       '- "open" ("Text"): {"id":"open","component":"Text","text":{"@path":"/label"}}',
     );
     expect(formatted).not.toContain('polluted');
-    expect(formatted).not.toContain('mockFlag');
   });
 });

@@ -681,7 +681,7 @@ describe('getSurfaceComponentSubtree', () => {
       {id: 'sibling', component: 'Text', text: 'Outside'},
     ]);
 
-    const subtree = getSurfaceComponentSubtree(messages, 's', 'modal', {catalog: CATALOG});
+    const subtree = getSurfaceComponentSubtree(messages, 's', 'modal', CATALOG);
 
     expect(subtree).toEqual({
       component: {id: 'modal', component: 'Modal', trigger: 'open', content: 'card'},
@@ -702,7 +702,7 @@ describe('getSurfaceComponentSubtree', () => {
       {id: 'sharedLeaf', component: 'Text', text: 'Shared'},
     ]);
 
-    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', {catalog: CATALOG});
+    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', CATALOG);
 
     expect(subtree.component?.['id']).toBe('root');
     expect(subtree.descendants.map(component => component['id'])).toEqual([
@@ -716,12 +716,12 @@ describe('getSurfaceComponentSubtree', () => {
   it('returns an empty subtree when the surface or target component does not exist', () => {
     const messages = surface([{id: 'root', component: 'Column', children: []}]);
 
-    expect(getSurfaceComponentSubtree(messages, 'unknown', 'root', {catalog: CATALOG})).toEqual({
+    expect(getSurfaceComponentSubtree(messages, 'unknown', 'root', CATALOG)).toEqual({
       component: null,
       descendants: [],
       truncated: false,
     });
-    expect(getSurfaceComponentSubtree(messages, 's', 'missing', {catalog: CATALOG})).toEqual({
+    expect(getSurfaceComponentSubtree(messages, 's', 'missing', CATALOG)).toEqual({
       component: null,
       descendants: [],
       truncated: false,
@@ -736,7 +736,7 @@ describe('getSurfaceComponentSubtree', () => {
       ...childIds.map(id => ({id, component: 'Text', text: id})),
     ]);
 
-    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', {catalog: CATALOG});
+    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', CATALOG);
 
     expect(subtree.descendants.length).toBe(25);
     expect(subtree.truncated).toBe(false);
@@ -751,40 +751,12 @@ describe('getSurfaceComponentSubtree', () => {
       {id: 'branchB', component: 'Text', text: 'Should be omitted'},
     ]);
 
-    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', {catalog: CATALOG});
+    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', CATALOG);
 
     expect(subtree.component?.['id']).toBe('root');
     // MAX_SUBTREE_DESCENDANTS caps prompt context at 25 descendants (branchA + 24 nested items).
     expect(subtree.descendants.length).toBe(25);
     expect(subtree.descendants.some(component => component['id'] === 'branchB')).toBe(false);
     expect(subtree.truncated).toBe(true);
-  });
-
-  it('omits excluded component IDs and their subtrees without consuming the descendant cap', () => {
-    const realIds = Array.from({length: 25}, (_, index) => `real_${index}`);
-    const messages = surface([
-      {id: 'root', component: 'Column', children: ['mock_rules_container', ...realIds]},
-      {
-        id: 'mock_rules_container',
-        component: 'Column',
-        children: ['mock_leaf', 'real_0'],
-      },
-      {id: 'mock_leaf', component: 'Text', text: 'Internal mock child'},
-      ...realIds.map(id => ({id, component: 'Text', text: id})),
-    ]);
-    const excludeIds = new Set(['mock_rules_container']);
-
-    const rootSubtree = getSurfaceComponentSubtree(messages, 's', 'root', {
-      catalog: CATALOG,
-      excludeIds,
-    });
-    const excludedTarget = getSurfaceComponentSubtree(messages, 's', 'mock_rules_container', {
-      catalog: CATALOG,
-      excludeIds,
-    });
-
-    expect(rootSubtree.descendants.map(component => component['id'])).toEqual(realIds);
-    expect(rootSubtree.truncated).toBe(false);
-    expect(excludedTarget).toEqual({component: null, descendants: [], truncated: false});
   });
 });
