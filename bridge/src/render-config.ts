@@ -88,7 +88,13 @@ export declare interface Demo {
 export declare interface RendererConfig {
   /** The reactive surface group model to connect for data synchronization. */
   surfaceGroup: SurfaceGroupLike;
-  /** Invoked with the dynamic surfaceId when a new surface layout is built. */
+  /**
+   * Invoked with the dynamic surfaceId when a new surface layout is built.
+   *
+   * Surface-scoped highlighting via `data-a2ui-id` assumes the renderer displays only the single
+   * surface passed here; newest-surface and multi-surface renderers are not disambiguated until
+   * surface containers carry a surface marker.
+   */
   onSurfaceReady: (surfaceId: string) => void;
   /**
    * Called once after the first root component of a new or reset surface is

@@ -30,7 +30,12 @@ import {
   signal,
 } from '@angular/core';
 import {ErrorLogger} from '../../debug/error-logger.service';
-import {AddPanelOptions, DockviewComponent} from 'dockview-core';
+import {
+  AddPanelOptions,
+  DockviewComponent,
+  DockviewIDisposable,
+  GroupPanelPartInitParameters,
+} from 'dockview-core';
 import {LocalStorageInteractions} from '../../storage/local-storage-interactions/local-storage-interactions';
 import {LocalStorageKey} from '../../storage/models/local-storage-keys';
 import {CHAT_PANEL_COMPONENT} from '../../chat/chat-panel/chat-panel-component.token';
@@ -435,6 +440,7 @@ export class ComposerDockview {
     this.componentRefs.push(componentRef);
 
     let renderStateResetSub: OutputRefSubscription | undefined;
+    let visibilitySub: DockviewIDisposable | undefined;
 
     // A docked preview fills its panel and the guest scrolls inside it. Dockview
     // gives the panel's overlay an explicit pixel size, so the frame's
@@ -460,10 +466,18 @@ export class ComposerDockview {
 
     return {
       element: componentRef.location.nativeElement,
-      init: () => {
+      init: (params: GroupPanelPartInitParameters) => {
+        const instance = componentRef.instance;
+        if (instance instanceof ComponentTree) {
+          visibilitySub = params.api.onDidVisibilityChange(({isVisible}) => {
+            if (!isVisible) instance.clearHighlight();
+          });
+        }
         componentRef.changeDetectorRef.detectChanges();
       },
       dispose: () => {
+        visibilitySub?.dispose();
+        visibilitySub = undefined;
         renderStateResetSub?.unsubscribe();
         renderStateResetSub = undefined;
         if (componentRef.instance === this.dataModelInstance) {
