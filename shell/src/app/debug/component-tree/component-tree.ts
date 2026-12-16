@@ -184,7 +184,11 @@ export class ComponentTree {
     const onMouseMove = (event: MouseEvent) => {
       this.lastPointer = {x: event.clientX, y: event.clientY};
     };
+    const onMouseLeave = () => {
+      this.lastPointer = null;
+    };
     hostElement.addEventListener('mousemove', onMouseMove, {passive: true});
+    hostElement.addEventListener('mouseleave', onMouseLeave, {passive: true});
 
     effect(onCleanup => {
       if (!this.hasHighlight()) return;
@@ -219,6 +223,7 @@ export class ComponentTree {
 
     this.destroyRef.onDestroy(() => {
       hostElement.removeEventListener('mousemove', onMouseMove);
+      hostElement.removeEventListener('mouseleave', onMouseLeave);
       if (
         this.lastSentHighlight &&
         untracked(() => this.hostCommunication.highlightSession()) ===

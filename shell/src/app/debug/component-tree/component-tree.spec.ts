@@ -1261,6 +1261,19 @@ describe('ComponentTree', () => {
       expect(sendMessageSpy).not.toHaveBeenCalled();
     });
 
+    it('highlights a row on re-entry at the previous coordinates after leaving the panel', async () => {
+      await harness.movePointer({x: 45, y: 82});
+      await harness.focusRow('#open');
+      await harness.leavePanel();
+      sendMessageSpy.mockClear();
+
+      await harness.hoverRow('#body', 0, {x: 45, y: 82});
+
+      expect(sendMessageSpy).toHaveBeenCalledWith(
+        highlightMessage({surfaceId: 's', componentId: 'body', label: 'Text #body'}),
+      );
+    });
+
     it('highlights a hovered row when the pointer moves across rows while a row is focused', async () => {
       await harness.hoverRow('#root', 0, {x: 40, y: 80});
       await harness.movePointer({x: 40, y: 80});
@@ -1287,19 +1300,24 @@ describe('ComponentTree', () => {
       );
     });
 
-    it('removes the host mousemove listener on destroy', () => {
+    it('removes the host mousemove and mouseleave listeners on destroy', () => {
       const addSpy = vi.spyOn(HTMLElement.prototype, 'addEventListener');
       const localFixture = TestBed.createComponent(ComponentTree);
       const hostEl = localFixture.nativeElement as HTMLElement;
       const removeSpy = vi.spyOn(hostEl, 'removeEventListener');
-      const registeredListener = addSpy.mock.calls.find(
-        ([type], index) => type === 'mousemove' && addSpy.mock.contexts[index] === hostEl,
-      )?.[1];
+      const registeredListener = (eventType: string) =>
+        addSpy.mock.calls.find(
+          ([type], index) => type === eventType && addSpy.mock.contexts[index] === hostEl,
+        )?.[1];
+      const mouseMoveListener = registeredListener('mousemove');
+      const mouseLeaveListener = registeredListener('mouseleave');
 
       localFixture.destroy();
 
-      expect(registeredListener).toBeTypeOf('function');
-      expect(removeSpy).toHaveBeenCalledWith('mousemove', registeredListener);
+      expect(mouseMoveListener).toBeTypeOf('function');
+      expect(mouseLeaveListener).toBeTypeOf('function');
+      expect(removeSpy).toHaveBeenCalledWith('mousemove', mouseMoveListener);
+      expect(removeSpy).toHaveBeenCalledWith('mouseleave', mouseLeaveListener);
     });
   });
 });
