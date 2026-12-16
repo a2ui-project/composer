@@ -53,6 +53,7 @@ import {RawFrame} from '../../preview/raw/raw-frame';
 import {DataModel} from '../../debug/data-model/data-model';
 import {ComponentTree} from '../../debug/component-tree/component-tree';
 import {ComponentTreeNode} from '../../debug/component-tree/component-tree-builder';
+import {ComponentTreeHarness} from '../../debug/component-tree/test/component-tree.harness';
 import {PropertyEditor} from '../../shared/property-editor/property-editor';
 import {PendingRpcRegistry} from '../../debug/events/pending-rpc-registry';
 
@@ -1412,17 +1413,54 @@ describe('ComposerWorkspace Dashboard', () => {
         expect(propertyEditor.disabled()).toBe(false);
       });
 
-      it('clears the Component Tree highlight only when its Dockview tab is hidden', () => {
+      async function activateComponentTreeHighlight() {
+        TestBed.inject(StartupConfigStateService).setResolvedUrl('http://localhost:4200/renderer');
+        fixture.detectChanges();
+        const hostComm = TestBed.inject(HostCommunication);
+        const previewWindow = {postMessage: vi.fn()} as unknown as Window;
+        hostComm.registerIframe(previewWindow);
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: previewWindow,
+            origin: 'http://localhost:4200',
+            data: {type: PreviewBridgeMessageType.RENDERER_READY, supportsHighlight: true},
+          }),
+        );
+        const sendMessageSpy = vi.spyOn(hostComm, 'sendMessage');
         manager.openPanel(ComposerPanelId.ComponentTree);
-        const clearHighlightSpy = vi.spyOn(componentTree, 'clearHighlight');
+        fixture.detectChanges();
 
-        // Activating a panel in another group leaves Component Tree visible.
+        const treeHarness =
+          await TestbedHarnessEnvironment.loader(fixture).getHarness(ComponentTreeHarness);
+        await treeHarness.hoverRow('#title');
+        expect(sendMessageSpy).toHaveBeenCalledWith({
+          type: PreviewBridgeMessageType.HIGHLIGHT_COMPONENT,
+          payload: {surfaceId: 's', componentId: 'title', label: 'Text #title'},
+        });
+        sendMessageSpy.mockClear();
+        return sendMessageSpy;
+      }
+
+      it('keeps an active Component Tree highlight when activating a panel in another group', async () => {
+        const sendMessageSpy = await activateComponentTreeHighlight();
+
         manager.openPanel(ComposerPanelId.PropertyEditor);
-        expect(clearHighlightSpy).not.toHaveBeenCalled();
+        fixture.detectChanges();
 
-        // Activating a sibling tab in the same group hides Component Tree.
+        expect(sendMessageSpy).not.toHaveBeenCalled();
+      });
+
+      it('clears an active Component Tree highlight when switching to Rendered in the same group', async () => {
+        const sendMessageSpy = await activateComponentTreeHighlight();
+
         manager.openPanel(ComposerPanelId.Rendered);
-        expect(clearHighlightSpy).toHaveBeenCalledTimes(1);
+        fixture.detectChanges();
+
+        expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+        expect(sendMessageSpy).toHaveBeenCalledWith({
+          type: PreviewBridgeMessageType.HIGHLIGHT_COMPONENT,
+          payload: {surfaceId: null, componentId: null},
+        });
       });
     });
   });
