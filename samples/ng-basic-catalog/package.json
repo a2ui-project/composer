@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@a2ui/angular": "0.14.0",
-    "@a2ui/markdown-it": "0.2.2",
+    "@a2ui/markdown-it": "0.2.6",
     "@a2ui/web_core": "0.15.0",
     "@angular/common": "22.3.3",
     "@angular/compiler": "22.3.3",

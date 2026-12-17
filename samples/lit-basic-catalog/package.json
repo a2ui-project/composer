@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@a2ui/lit": "0.15.0",
-    "@a2ui/markdown-it": "0.2.2",
+    "@a2ui/markdown-it": "0.2.6",
     "@a2ui/web_core": "0.15.0",
     "@lit-labs/signals": "0.3.0",
     "@lit/context": "1.1.6",

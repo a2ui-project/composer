@@ -36,7 +36,7 @@
     "dockview-core": "7.0.4",
     "dompurify": "3.5.1",
     "marked": "18.4.2",
-    "monaco-editor": "0.56.0",
+    "monaco-editor": "0.58.0",
     "re2js": "2.11.0",
     "rxjs": "7.8.2",
     "safevalues": "1.2.0",
