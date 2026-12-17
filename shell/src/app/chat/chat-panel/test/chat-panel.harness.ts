@@ -18,6 +18,8 @@
 import {ComponentHarness} from '@angular/cdk/testing';
 import {MatInputHarness} from '@angular/material/input/testing';
 import {MatButtonHarness} from '@angular/material/button/testing';
+import {BubbleCommentsListHarness} from '../../component-comments/bubble-comments-list/test/bubble-comments-list.harness';
+import {PendingCommentsBarHarness} from '../../component-comments/pending-comments-bar/test/pending-comments-bar.harness';
 
 /**
  * Harness for interacting with the chat drawer view.
@@ -339,118 +341,60 @@ export class ChatPanelHarness extends ComponentHarness {
     await btn.click();
   }
 
+  private readonly getPendingCommentsBar = this.locatorForOptional(PendingCommentsBarHarness);
+  private readonly requirePendingCommentsBar = this.locatorFor(PendingCommentsBarHarness);
+  private readonly getBubbleCommentsLists = this.locatorForAll(BubbleCommentsListHarness);
+
   async hasPendingCommentsBar(): Promise<boolean> {
-    return (await this.locatorForOptional('.pending-comments-bar')()) !== null;
+    return (await this.getPendingCommentsBar()) !== null;
   }
 
   async getPendingCommentsSummary(): Promise<string | null> {
-    const summary = await this.locatorForOptional('.pending-comments-summary')();
-    return summary ? (await summary.text()).replace(/\s+/g, ' ').trim() : null;
+    const bar = await this.getPendingCommentsBar();
+    return bar ? bar.getSummary() : null;
   }
 
   async togglePendingCommentsExpanded(): Promise<void> {
-    const toggle = await this.locatorFor('.pending-comments-toggle')();
-    await toggle.click();
+    await (await this.requirePendingCommentsBar()).toggleExpanded();
   }
 
   async isPendingCommentsExpanded(): Promise<boolean> {
-    return (await this.locatorForOptional('.pending-comments-list')()) !== null;
+    const bar = await this.getPendingCommentsBar();
+    return bar ? bar.isExpanded() : false;
   }
 
   async getPendingCommentItems(): Promise<Array<{label: string; preview: string}>> {
-    const items = await this.locatorForAll(PendingCommentItemHarness)();
-    return Promise.all(items.map(item => item.getSummary()));
+    const bar = await this.getPendingCommentsBar();
+    return bar ? bar.getItems() : [];
   }
 
   async clickPendingCommentAt(index: number): Promise<void> {
-    await (await this.getPendingCommentItemAt(index)).clickTarget();
+    await (await this.requirePendingCommentsBar()).clickItemAt(index);
   }
 
   async clickRemovePendingCommentAt(index: number): Promise<void> {
-    await (await this.getPendingCommentItemAt(index)).clickRemove();
+    await (await this.requirePendingCommentsBar()).clickRemoveAt(index);
   }
 
   async isRemovePendingCommentDisabledAt(index: number): Promise<boolean> {
-    return (await this.getPendingCommentItemAt(index)).isRemoveDisabled();
+    return (await this.requirePendingCommentsBar()).isRemoveDisabledAt(index);
   }
 
   async getRemovePendingCommentAriaLabelAt(index: number): Promise<string | null> {
-    return (await this.getPendingCommentItemAt(index)).getRemoveAriaLabel();
-  }
-
-  private async getPendingCommentItemAt(index: number): Promise<PendingCommentItemHarness> {
-    const items = await this.locatorForAll(PendingCommentItemHarness)();
-    if (index < 0 || index >= items.length) {
-      throw new Error(`Index ${index} out of bounds for pending comment items!`);
-    }
-    return items[index];
+    return (await this.requirePendingCommentsBar()).getRemoveAriaLabelAt(index);
   }
 
   async clickClearPendingComments(): Promise<void> {
-    const button = await this.locatorFor('.clear-comments-button')();
-    await button.click();
+    await (await this.requirePendingCommentsBar()).clickClear();
   }
 
   async isClearPendingCommentsDisabled(): Promise<boolean> {
-    const button = await this.locatorFor('.clear-comments-button')();
-    return button.getProperty<boolean>('disabled');
+    return (await this.requirePendingCommentsBar()).isClearDisabled();
   }
 
   async getBubbleComments(): Promise<Array<{label: string; text: string}>> {
-    const cards = await this.locatorForAll(BubbleCommentCardHarness)();
-    return Promise.all(cards.map(card => card.getSummary()));
-  }
-}
-
-class PendingCommentItemHarness extends ComponentHarness {
-  static hostSelector = '.pending-comment-item';
-
-  private readonly getTargetButton = this.locatorFor('.pending-comment-target');
-  private readonly getLabelElement = this.locatorFor('.pending-comment-label');
-  private readonly getPreviewElement = this.locatorFor('.pending-comment-preview');
-  private readonly getRemoveButton = this.locatorFor(
-    MatButtonHarness.with({selector: '.remove-comment-button'}),
-  );
-
-  async getSummary(): Promise<{label: string; preview: string}> {
-    const label = await this.getLabelElement();
-    const preview = await this.getPreviewElement();
-    return {
-      label: (await label.text()).replace(/\s+/g, ' ').trim(),
-      preview: (await preview.text()).trim(),
-    };
-  }
-
-  async clickTarget(): Promise<void> {
-    await (await this.getTargetButton()).click();
-  }
-
-  async clickRemove(): Promise<void> {
-    await (await this.getRemoveButton()).click();
-  }
-
-  async isRemoveDisabled(): Promise<boolean> {
-    return (await this.getRemoveButton()).isDisabled();
-  }
-
-  async getRemoveAriaLabel(): Promise<string | null> {
-    const button = await this.getRemoveButton();
-    return (await button.host()).getAttribute('aria-label');
-  }
-}
-
-class BubbleCommentCardHarness extends ComponentHarness {
-  static hostSelector = '.bubble-comment-card';
-
-  private readonly getTargetElement = this.locatorFor('.bubble-comment-target');
-  private readonly getTextElement = this.locatorFor('.bubble-comment-text');
-
-  async getSummary(): Promise<{label: string; text: string}> {
-    const target = await this.getTargetElement();
-    const text = await this.getTextElement();
-    return {
-      label: (await target.text({exclude: 'mat-icon'})).replace(/\s+/g, ' ').trim(),
-      text: (await text.text()).trim(),
-    };
+    const lists = await this.getBubbleCommentsLists();
+    const perList = await Promise.all(lists.map(list => list.getComments()));
+    return perList.flat();
   }
 }

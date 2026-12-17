@@ -100,24 +100,7 @@
               @if (
                 turn.role !== 'error' && turn.componentComments && turn.componentComments.length > 0
               ) {
-                <div class="bubble-comments-container">
-                  @for (comment of turn.componentComments; track commentTrackKey(comment)) {
-                    <div class="bubble-comment-card">
-                      <div class="bubble-comment-target">
-                        <mat-icon class="bubble-comment-icon" aria-hidden="true">comment</mat-icon>
-                        @if (turn.hasMultipleCommentSurfaces) {
-                          {{ comment.surfaceId }} ·{{ ' ' }}
-                        }
-                        @if (comment.componentType) {
-                          <span class="bubble-comment-type">{{ comment.componentType }}</span
-                          >{{ ' ' }}
-                        }
-                        <code class="bubble-comment-id">#{{ comment.componentId }}</code>
-                      </div>
-                      <p class="bubble-comment-text">{{ comment.text }}</p>
-                    </div>
-                  }
-                </div>
+                <a2ui-composer-bubble-comments-list [comments]="turn.componentComments" />
               }
               @if (turn.isSnapshot) {
                 @if (turn.thinking) {
@@ -261,75 +244,15 @@
         </div>
       }
       @if (pendingCommentCount() > 0) {
-        <div class="pending-comments-bar" role="region" aria-label="Pending component comments">
-          <div class="pending-comments-header">
-            <button
-              type="button"
-              class="pending-comments-toggle"
-              [attr.aria-expanded]="isCommentsExpanded()"
-              (click)="toggleCommentsExpanded()"
-            >
-              <mat-icon class="pending-comments-icon" aria-hidden="true">comment</mat-icon>
-              <span class="pending-comments-summary">
-                {{ pendingCommentCount() }}
-                {{ pendingCommentCount() === 1 ? 'comment' : 'comments' }} to send
-              </span>
-              <mat-icon class="pending-comments-chevron" aria-hidden="true">{{
-                isCommentsExpanded() ? 'expand_less' : 'expand_more'
-              }}</mat-icon>
-            </button>
-            <button
-              type="button"
-              class="clear-comments-button"
-              [disabled]="isLocked() || isReadingFiles()"
-              (click)="clearPendingComments()"
-              aria-label="Clear all pending comments"
-            >
-              Clear
-            </button>
-          </div>
-          @if (isCommentsExpanded()) {
-            <div class="pending-comments-list">
-              @for (comment of pendingComments(); track commentTrackKey(comment)) {
-                <div class="pending-comment-item">
-                  <button
-                    type="button"
-                    class="pending-comment-target"
-                    [title]="comment.surfaceId + ' · #' + comment.componentId + ': ' + comment.text"
-                    (click)="focusCommentedComponent(comment)"
-                  >
-                    <span class="pending-comment-label">
-                      @if (hasMultipleCommentSurfaces()) {
-                        <span class="pending-comment-surface">{{ comment.surfaceId }} ·</span
-                        >{{ ' ' }}
-                      }
-                      @if (comment.componentType) {
-                        <span class="pending-comment-type">{{ comment.componentType }}</span
-                        >{{ ' ' }}
-                      }
-                      <code class="pending-comment-id">#{{ comment.componentId }}</code>
-                    </span>
-                    <span class="pending-comment-preview">{{ comment.text }}</span>
-                  </button>
-                  <button
-                    mat-icon-button
-                    type="button"
-                    class="remove-comment-button"
-                    [disabled]="isLocked() || isReadingFiles()"
-                    (click)="removePendingComment(comment)"
-                    [attr.aria-label]="
-                      hasMultipleCommentSurfaces()
-                        ? 'Remove comment on ' + comment.surfaceId + ' #' + comment.componentId
-                        : 'Remove comment on #' + comment.componentId
-                    "
-                  >
-                    <mat-icon aria-hidden="true">close</mat-icon>
-                  </button>
-                </div>
-              }
-            </div>
-          }
-        </div>
+        <a2ui-composer-pending-comments-bar
+          [comments]="pendingComments()"
+          [expanded]="isCommentsExpanded()"
+          [disabled]="isLocked() || isReadingFiles()"
+          (toggleExpanded)="toggleCommentsExpanded()"
+          (selectComment)="focusCommentedComponent($event)"
+          (removeComment)="removePendingComment($event)"
+          (clearComments)="clearPendingComments()"
+        />
       }
       <mat-form-field appearance="outline" subscriptSizing="dynamic" class="prompt-form-field">
         <textarea

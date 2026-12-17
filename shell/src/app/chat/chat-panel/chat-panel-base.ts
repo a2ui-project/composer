@@ -43,8 +43,6 @@ import {ChatState} from '../chat-state/chat-state';
 import {
   ComponentComment,
   ComponentCommentsService,
-  componentCommentKey,
-  hasMultipleCommentSurfaces,
 } from '../component-comments/component-comments.service';
 import {LlmMessage, MessageRole} from '../llm-client/llm-client';
 import {PipelineStatus} from '../pipeline-status/pipeline-status';
@@ -182,11 +180,6 @@ export abstract class ChatPanelBase {
   /** Count of pending component comments queued for the next turn. */
   protected readonly pendingCommentCount = this.componentComments.count;
 
-  /** Whether pending component comments span more than one surface. */
-  protected readonly hasMultipleCommentSurfaces = computed(() =>
-    hasMultipleCommentSurfaces(this.pendingComments()),
-  );
-
   /** Whether the pending component comments list above the prompt input is expanded. */
   protected readonly isCommentsExpanded = linkedSignal({
     source: this.stateSync.sessionResetNonce,
@@ -198,14 +191,7 @@ export abstract class ChatPanelBase {
    * system specs.
    */
   protected readonly visibleChatHistory = computed<
-    Array<
-      LlmMessage & {
-        isSnapshot: boolean;
-        isStreaming?: boolean;
-        componentCount?: number | null;
-        hasMultipleCommentSurfaces: boolean;
-      }
-    >
+    Array<LlmMessage & {isSnapshot: boolean; isStreaming?: boolean; componentCount?: number | null}>
   >(() => {
     return this.chatState
       .chatHistory()
@@ -219,7 +205,6 @@ export abstract class ChatPanelBase {
             m.role === MessageRole.ERROR),
       )
       .map(m => {
-        const multipleCommentSurfaces = hasMultipleCommentSurfaces(m.componentComments);
         const isStreaming =
           m.role === MessageRole.MODEL && this.chatState.isProgrammaticStreamActive();
         if (isStreaming) {
@@ -228,7 +213,6 @@ export abstract class ChatPanelBase {
             isSnapshot: false,
             isStreaming: true,
             componentCount: null,
-            hasMultipleCommentSurfaces: multipleCommentSurfaces,
           };
         }
         if (
@@ -242,7 +226,6 @@ export abstract class ChatPanelBase {
             isSnapshot: Boolean(m.isSnapshot),
             isStreaming: false,
             componentCount: m.componentCount ?? null,
-            hasMultipleCommentSurfaces: multipleCommentSurfaces,
           };
         }
         const cleaned = m.content ? this.chatCleaner.cleanPayload(m.content) : '';
@@ -255,7 +238,6 @@ export abstract class ChatPanelBase {
             isSnapshot: true,
             isStreaming: false,
             componentCount: parseResult?.success ? parseResult.count : 0,
-            hasMultipleCommentSurfaces: multipleCommentSurfaces,
           };
         }
         return {
@@ -263,7 +245,6 @@ export abstract class ChatPanelBase {
           isSnapshot: false,
           isStreaming: false,
           componentCount: null,
-          hasMultipleCommentSurfaces: multipleCommentSurfaces,
         };
       });
   });
@@ -609,10 +590,6 @@ export abstract class ChatPanelBase {
   protected focusCommentedComponent(comment: ComponentComment): void {
     window.dispatchEvent(new OpenPanelEvent(ComposerPanelId.ComponentTree));
     this.componentComments.requestSelectComponent(comment.surfaceId, comment.componentId);
-  }
-
-  protected commentTrackKey(comment: ComponentComment): string {
-    return componentCommentKey(comment.surfaceId, comment.componentId);
   }
 
   protected isImage(mimeType: string): boolean {

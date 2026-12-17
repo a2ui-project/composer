@@ -1,0 +1,82 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 8px;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.bubble-comment-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--bubble-comment-card-padding, 6px 8px);
+  border: 1px solid
+    var(
+      --bubble-comment-card-border-color,
+      color-mix(in srgb, var(--mat-sys-primary-container) 80%, var(--mat-sys-on-primary-container))
+    );
+  border-radius: var(--bubble-comment-card-radius, 6px);
+  background-color: var(
+    --bubble-comment-card-background,
+    color-mix(in srgb, var(--mat-sys-primary-container) 92%, var(--mat-sys-on-primary-container))
+  );
+}
+
+.bubble-comment-target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  color: var(--bubble-comment-target-color, var(--mat-sys-on-primary-container));
+  opacity: var(--bubble-comment-target-opacity, 0.9);
+}
+
+.bubble-comment-icon {
+  font-size: 14px;
+  width: 14px;
+  height: 14px;
+  color: var(--bubble-comment-icon-color, inherit);
+}
+
+.bubble-comment-type {
+  font-weight: 500;
+  color: var(--bubble-comment-type-color, inherit);
+}
+
+.bubble-comment-id {
+  font-family: 'Roboto Mono', monospace;
+  color: var(--bubble-comment-id-color, inherit);
+}
+
+.bubble-comment-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--bubble-comment-text-color, var(--mat-sys-on-primary-container));
+}

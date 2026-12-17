@@ -34,7 +34,8 @@ import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {RouterLink} from '@angular/router';
 import {SubmitPromptOptions} from '../chat-coordinator/chat-coordinator';
 import {AutoScroll, ChatPanelBase} from '../chat-panel/chat-panel-base';
-import {hasMultipleCommentSurfaces} from '../component-comments/component-comments.service';
+import {BubbleCommentsList} from '../component-comments/bubble-comments-list/bubble-comments-list';
+import {PendingCommentsBar} from '../component-comments/pending-comments-bar/pending-comments-bar';
 import {
   countBlockComponents,
   parseAndHealJsonLines,
@@ -49,7 +50,6 @@ export interface PresentedTurn extends LlmMessage {
   isSnapshot: boolean;
   isStreaming: boolean;
   componentCount: number | null;
-  hasMultipleCommentSurfaces: boolean;
   /** The text CopilotKit renders for the turn: a summary for canvas JSON, else the message. */
   displayContent: string;
 }
@@ -72,6 +72,8 @@ export interface PresentedTurn extends LlmMessage {
     MatDialogModule,
     RouterLink,
     AutoScroll,
+    BubbleCommentsList,
+    PendingCommentsBar,
     CopilotChatView,
     CopilotChatMessageView,
     CopilotChatUserMessage,
@@ -202,7 +204,6 @@ export class CopilotKitChatPanel extends ChatPanelBase {
           isSnapshot,
           isStreaming,
           componentCount,
-          hasMultipleCommentSurfaces: hasMultipleCommentSurfaces(message.componentComments),
           parseError,
           displayContent,
         },
