@@ -47,6 +47,7 @@ import {CatalogManagement} from '../../storage/catalog-management/catalog-manage
 import {JsonParseResult, formatJson, tryParseJsonArray} from '../../utils/json';
 import {
   ComponentCommentDialog,
+  ComponentCommentDialogAction,
   ComponentCommentDialogData,
   ComponentCommentDialogResult,
 } from './component-comment-dialog/component-comment-dialog';
@@ -525,9 +526,9 @@ export class ComponentTree {
         ) {
           return;
         }
-        if (result.action === 'delete') {
+        if (result.action === ComponentCommentDialogAction.DELETE) {
           this.componentComments.removeComment(surfaceId, node.id);
-        } else if (result.action === 'save') {
+        } else if (result.action === ComponentCommentDialogAction.SAVE) {
           this.componentComments.setComment({
             surfaceId,
             componentId: node.id,

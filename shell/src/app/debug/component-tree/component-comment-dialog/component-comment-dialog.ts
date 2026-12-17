@@ -27,9 +27,16 @@ export interface ComponentCommentDialogData {
   readonly existingComment: string | null;
 }
 
+/** Action emitted when {@link ComponentCommentDialog} closes with a result. */
+export enum ComponentCommentDialogAction {
+  SAVE = 'save',
+  DELETE = 'delete',
+}
+
 /** Result emitted when {@link ComponentCommentDialog} closes with an action. */
 export type ComponentCommentDialogResult =
-  {readonly action: 'save'; readonly text: string} | {readonly action: 'delete'};
+  | {readonly action: ComponentCommentDialogAction.SAVE; readonly text: string}
+  | {readonly action: ComponentCommentDialogAction.DELETE};
 
 /**
  * Dialog allowing the user to add, edit, or remove a targeted comment on a
@@ -64,11 +71,11 @@ export class ComponentCommentDialog {
     if (!trimmed) {
       return;
     }
-    this.dialogRef.close({action: 'save', text: trimmed});
+    this.dialogRef.close({action: ComponentCommentDialogAction.SAVE, text: trimmed});
   }
 
   protected remove(): void {
-    this.dialogRef.close({action: 'delete'});
+    this.dialogRef.close({action: ComponentCommentDialogAction.DELETE});
   }
 
   protected cancel(): void {

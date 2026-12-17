@@ -18,7 +18,11 @@ import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {describe, expect, it, vi} from 'vitest';
-import {ComponentCommentDialog, ComponentCommentDialogData} from './component-comment-dialog';
+import {
+  ComponentCommentDialog,
+  ComponentCommentDialogAction,
+  ComponentCommentDialogData,
+} from './component-comment-dialog';
 import {ComponentCommentDialogHarness} from './test/component-comment-dialog.harness';
 
 describe('ComponentCommentDialog', () => {
@@ -120,7 +124,10 @@ describe('ComponentCommentDialog', () => {
 
     await harness.pressKeyInTextarea('Enter');
 
-    expect(closeSpy).toHaveBeenCalledWith({action: 'save', text: 'Make primary'});
+    expect(closeSpy).toHaveBeenCalledWith({
+      action: ComponentCommentDialogAction.SAVE,
+      text: 'Make primary',
+    });
   });
 
   it('renders edit mode with pre-filled text, Save label, and Remove button', async () => {
@@ -149,7 +156,7 @@ describe('ComponentCommentDialog', () => {
 
     await harness.clickDelete();
 
-    expect(closeSpy).toHaveBeenCalledWith({action: 'delete'});
+    expect(closeSpy).toHaveBeenCalledWith({action: ComponentCommentDialogAction.DELETE});
   });
 
   it('emits trimmed updated text when Save is clicked', async () => {
@@ -161,6 +168,9 @@ describe('ComponentCommentDialog', () => {
     fixture.detectChanges();
     await harness.clickSave();
 
-    expect(closeSpy).toHaveBeenCalledWith({action: 'save', text: 'Use h1 style'});
+    expect(closeSpy).toHaveBeenCalledWith({
+      action: ComponentCommentDialogAction.SAVE,
+      text: 'Use h1 style',
+    });
   });
 });
