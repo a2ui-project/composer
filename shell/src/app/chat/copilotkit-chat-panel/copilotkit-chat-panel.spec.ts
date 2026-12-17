@@ -1749,6 +1749,52 @@ describe('CopilotKitChatPanel Gemini Dialogue Panel Integration', () => {
       expect(await harness.isPendingCommentsExpanded()).toBe(true);
     });
 
+    it('keeps the pending comments tray collapsed when another comment is added', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make this button primary',
+      });
+      fixture.detectChanges();
+      await harness.togglePendingCommentsExpanded();
+      fixture.detectChanges();
+
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'title',
+        componentType: 'Text',
+        text: 'Increase heading size',
+      });
+      fixture.detectChanges();
+
+      expect(await harness.isPendingCommentsExpanded()).toBe(false);
+    });
+
+    it('reopens the pending comments tray when a new comment is added after the tray empties', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make this button primary',
+      });
+      fixture.detectChanges();
+      await harness.togglePendingCommentsExpanded();
+      fixture.detectChanges();
+
+      await harness.clickClearPendingComments();
+      fixture.detectChanges();
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'subtitle',
+        componentType: 'Text',
+        text: 'Add a short subtitle',
+      });
+      fixture.detectChanges();
+
+      expect(await harness.isPendingCommentsExpanded()).toBe(true);
+    });
+
     it('dispatches OpenPanelEvent for ComponentTree and requests component selection when clicking a pending comment', async () => {
       const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
       const selectionRequests: Array<{surfaceId: string; componentId: string}> = [];

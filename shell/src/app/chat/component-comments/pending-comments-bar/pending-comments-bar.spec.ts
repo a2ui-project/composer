@@ -28,9 +28,7 @@ import {PendingCommentsBarHarness} from './test/pending-comments-bar.harness';
   template: `
     <a2ui-composer-pending-comments-bar
       [comments]="comments()"
-      [expanded]="expanded()"
       [disabled]="disabled()"
-      (toggleExpanded)="onToggle()"
       (selectComment)="onSelect($event)"
       (removeComment)="onRemove($event)"
       (clearComments)="onClear()"
@@ -39,9 +37,7 @@ import {PendingCommentsBarHarness} from './test/pending-comments-bar.harness';
 })
 class PendingCommentsBarHost {
   readonly comments = signal<readonly ComponentComment[]>([]);
-  readonly expanded = signal(true);
   readonly disabled = signal(false);
-  readonly onToggle = vi.fn();
   readonly onSelect = vi.fn();
   readonly onRemove = vi.fn();
   readonly onClear = vi.fn();
@@ -73,7 +69,7 @@ describe('PendingCommentsBar', () => {
       componentType: 'Button',
       text: 'Make primary',
     };
-    const {fixture, host, harness} = await createHost([comment]);
+    const {harness} = await createHost([comment]);
 
     expect(await harness.getSummary()).toBe('1 comment to send');
     expect(await harness.isExpanded()).toBe(true);
@@ -85,8 +81,18 @@ describe('PendingCommentsBar', () => {
       {label: 'Button #book_button', preview: 'Make primary'},
     ]);
     expect(await harness.getRemoveAriaLabelAt(0)).toBe('Remove comment on #book_button');
+  });
 
-    host.expanded.set(false);
+  it('collapses the list and clears aria-controls when toggled', async () => {
+    const comment: ComponentComment = {
+      surfaceId: 'main',
+      componentId: 'book_button',
+      componentType: 'Button',
+      text: 'Make primary',
+    };
+    const {fixture, harness} = await createHost([comment]);
+
+    await harness.toggleExpanded();
     fixture.detectChanges();
 
     expect(await harness.isExpanded()).toBe(false);
@@ -110,7 +116,7 @@ describe('PendingCommentsBar', () => {
     expect(await harness.getRemoveAriaLabelAt(1)).toBe('Remove comment on footer #title');
   });
 
-  it('emits toggle, select, remove, and clear events', async () => {
+  it('emits select, remove, and clear events', async () => {
     const comment: ComponentComment = {
       surfaceId: 'main',
       componentId: 'book_button',
@@ -119,12 +125,10 @@ describe('PendingCommentsBar', () => {
     };
     const {host, harness} = await createHost([comment]);
 
-    await harness.toggleExpanded();
     await harness.clickItemAt(0);
     await harness.clickRemoveAt(0);
     await harness.clickClear();
 
-    expect(host.onToggle).toHaveBeenCalledTimes(1);
     expect(host.onSelect).toHaveBeenCalledWith(comment);
     expect(host.onRemove).toHaveBeenCalledWith(comment);
     expect(host.onClear).toHaveBeenCalledTimes(1);

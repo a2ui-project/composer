@@ -184,12 +184,6 @@ export abstract class ChatPanelBase {
   /** Count of pending component comments queued for the next turn. */
   protected readonly pendingCommentCount = this.componentComments.count;
 
-  /** Whether the pending component comments list above the prompt input is expanded. */
-  protected readonly isCommentsExpanded = linkedSignal({
-    source: this.stateSync.sessionResetNonce,
-    computation: () => true,
-  });
-
   /**
    * Reactively computed visible logs history turns log list excluding
    * system specs.
@@ -571,10 +565,6 @@ export abstract class ChatPanelBase {
 
   protected removeAttachment(index: number): void {
     this.attachedFiles.update(current => current.filter((_, i) => i !== index));
-  }
-
-  protected toggleCommentsExpanded(): void {
-    this.isCommentsExpanded.update(expanded => !expanded);
   }
 
   protected removePendingComment(comment: ComponentComment): void {

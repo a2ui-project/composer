@@ -21,7 +21,7 @@
       class="pending-comments-toggle"
       [attr.aria-expanded]="expanded()"
       [attr.aria-controls]="expanded() ? listId : null"
-      (click)="toggleExpanded.emit()"
+      (click)="toggleExpanded()"
     >
       <mat-icon class="pending-comments-icon" aria-hidden="true">comment</mat-icon>
       <span class="pending-comments-summary">

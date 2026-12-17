@@ -282,9 +282,7 @@
         @if (pendingCommentCount() > 0) {
           <a2ui-composer-pending-comments-bar
             [comments]="pendingComments()"
-            [expanded]="isCommentsExpanded()"
             [disabled]="isLocked() || isReadingFiles()"
-            (toggleExpanded)="toggleCommentsExpanded()"
             (selectComment)="focusCommentedComponent($event)"
             (removeComment)="removePendingComment($event)"
             (clearComments)="clearPendingComments()"

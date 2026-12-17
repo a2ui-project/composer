@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {Component, computed, input, output} from '@angular/core';
+import {Component, computed, input, output, signal} from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatIconModule} from '@angular/material/icon';
 import {
@@ -40,14 +40,8 @@ export class PendingCommentsBar {
   /** Pending component comments queued for the next turn. */
   readonly comments = input.required<readonly ComponentComment[]>();
 
-  /** Whether the pending comments list is expanded. */
-  readonly expanded = input<boolean>(true);
-
   /** Whether mutating actions (remove and clear) are disabled. */
   readonly disabled = input<boolean>(false);
-
-  /** Emits when the user toggles the pending comments tray open or closed. */
-  readonly toggleExpanded = output<void>();
 
   /** Emits when the user clicks a pending comment to focus its component in the tree. */
   readonly selectComment = output<ComponentComment>();
@@ -58,11 +52,17 @@ export class PendingCommentsBar {
   /** Emits when the user clicks the Clear button. */
   readonly clearComments = output<void>();
 
+  protected readonly expanded = signal(true);
+
   protected readonly listId = `pending-comments-list-${++nextPendingCommentsListId}`;
 
   protected readonly hasMultipleSurfaces = computed(() =>
     hasMultipleCommentSurfaces(this.comments()),
   );
+
+  protected toggleExpanded(): void {
+    this.expanded.update(expanded => !expanded);
+  }
 
   protected commentTrackKey(comment: ComponentComment): string {
     return componentCommentKey(comment.surfaceId, comment.componentId);
