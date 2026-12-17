@@ -3778,7 +3778,7 @@ __metadata:
     a2ui-bridge: "npm:0.1.0"
     angular-eslint: "npm:22.6.0"
     dockview-core: "npm:7.0.3"
-    dompurify: "npm:3.4.16"
+    dompurify: "npm:3.5.0"
     eslint: "npm:10.7.0"
     jsdom: "npm:29.1.1"
     lit-basic-catalog: "npm:0.1.0"
@@ -4639,7 +4639,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"dompurify@npm:*, dompurify@npm:3.4.16":
+"dompurify@npm:*":
   version: 3.4.16
   resolution: "dompurify@npm:3.4.16"
   dependencies:
@@ -4672,6 +4672,18 @@ __metadata:
     "@types/trusted-types":
       optional: true
   checksum: 10c0/8f56a53d0ac80c76068772c9b72721f31fad68cac64a528e2420699ce2bd26b3516e29a5a7bd2205c2732d7114b9859998bf922d20cdb9361c4a05dab8352570
+  languageName: node
+  linkType: hard
+
+"dompurify@npm:3.5.0":
+  version: 3.5.0
+  resolution: "dompurify@npm:3.5.0"
+  dependencies:
+    "@types/trusted-types": "npm:^2.0.7"
+  dependenciesMeta:
+    "@types/trusted-types":
+      optional: true
+  checksum: 10c0/e01e1ee94c70f30da9ba923f34d07aa1e4135e57d0f6c5da5b7e0de6a5ff9bed15bb3af0996cf112786768b7e9aea3408fb5b5c776c42739ad4871c5216b8df5
   languageName: node
   linkType: hard
 
