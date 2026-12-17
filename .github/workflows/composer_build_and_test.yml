@@ -37,7 +37,7 @@ jobs:
 
       - name: Enable Corepack
         run: |
-          command -v corepack >/dev/null 2>&1 || npm install -g corepack
+          command -v corepack >/dev/null 2>&1 || npm install -g --force corepack
           corepack enable
 
       - name: Set up Node.js
@@ -96,7 +96,7 @@ jobs:
 
       - name: Enable Corepack
         run: |
-          command -v corepack >/dev/null 2>&1 || npm install -g corepack
+          command -v corepack >/dev/null 2>&1 || npm install -g --force corepack
           corepack enable
 
       - name: Set up Node.js
