@@ -267,8 +267,7 @@ async function fillBooking(page: Page): Promise<void> {
  * editor with one that sets the location and pick-up date.
  */
 async function updateBookingCanvasAfterTyping(page: Page): Promise<void> {
-  await openComposerWithSlackRenderer(page, {rendererId: 'slack'});
-  await waitForMonacoEditor(page);
+  await openBookingForm(page);
   await slackPreviewSurface(page)
     .getByRole('textbox', {name: 'Pick-up Location'})
     .fill('Original location');

@@ -27,6 +27,7 @@ import {
   setMonacoContent,
   stubRendererHtml,
   waitForMonacoEditor,
+  waitForPreviewTab,
 } from './helpers';
 
 const V09_RENDERER_URL = 'http://mock-v09-renderer.local/index.html';
@@ -143,6 +144,7 @@ test.describe('v0.9 Compatibility Regression Suite', () => {
     expect(draft).toContain('updateDataModel');
     expect(draft).toContain('Book a Car');
 
+    await waitForPreviewTab(page);
     const iframe = previewFrame(page);
     await expect(iframe.locator('body')).toBeVisible();
 
@@ -485,6 +487,7 @@ test.describe('v0.9 Compatibility Regression Suite', () => {
     const recoveredDraft = await getMonacoContent(page);
     expect(recoveredDraft).toContain('User Customised Car Booking');
 
+    await waitForPreviewTab(page);
     const iframe = previewFrame(page);
     await expect(iframe.locator('body')).toBeVisible();
 

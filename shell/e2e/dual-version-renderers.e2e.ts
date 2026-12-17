@@ -255,6 +255,7 @@ test.describe('Dual-version v0.9 and v1.0 basic renderers', () => {
         const draft = await getMonacoContent(page);
         expect(draft).toContain('"version": "1.0"');
 
+        await waitForPreviewTab(page);
         const iframe = previewFrame(page);
         await expect(iframe.getByText('Book a Car')).toBeVisible({timeout: 20_000});
 
@@ -277,6 +278,7 @@ test.describe('Dual-version v0.9 and v1.0 basic renderers', () => {
         const label = `Composer v0.9 ${renderer.name}`;
         await setMonacoContent(page, makeV09InteractivePayload(COMPOSER_V09_CATALOG_ID, label));
 
+        await waitForPreviewTab(page);
         const iframe = previewFrame(page);
         await expect(iframe.getByText(label)).toBeVisible({timeout: 20_000});
 
@@ -289,7 +291,6 @@ test.describe('Dual-version v0.9 and v1.0 basic renderers', () => {
         await expect.poll(() => getMonacoErrorMarkers(page)).toEqual([]);
         expect(await getJsonValidationProblems(page)).toEqual([]);
 
-        await waitForPreviewTab(page);
         await iframe.getByRole('button', {name: 'Trigger Action'}).click();
 
         const eventsTab = page.locator('.dv-tab', {hasText: /^Events/});
@@ -321,6 +322,7 @@ test.describe('Dual-version v0.9 and v1.0 basic renderers', () => {
         const label = `NPM v0.9 ${renderer.name}`;
         await setMonacoContent(page, makeV09InteractivePayload(NPM_V09_CATALOG_ID, label));
 
+        await waitForPreviewTab(page);
         const iframe = previewFrame(page);
         await expect(iframe.getByText(label)).toBeVisible({timeout: 20_000});
         if (renderer.isAngular) {
@@ -345,6 +347,7 @@ test.describe('Dual-version v0.9 and v1.0 basic renderers', () => {
 
         await setMonacoContent(page, CAR_BOOKING);
 
+        await waitForPreviewTab(page);
         const iframe = previewFrame(page);
         await expect(iframe.getByText('Book a Car')).toBeVisible({timeout: 20_000});
         await expect(iframe.getByText('Pick-up Location')).toBeVisible();

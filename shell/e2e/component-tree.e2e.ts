@@ -18,7 +18,7 @@ import {type Page} from '@playwright/test';
 import {expect, test} from './fixtures';
 import {previewFrame} from '../src/app/preview/testing/preview-frame-locators';
 import {RENDERER_URLS} from '../src/app/preview/testing/renderer-urls';
-import {getMonacoContent, resetStorageOnce} from './helpers';
+import {getMonacoContent, resetStorageOnce, waitForPreviewTab} from './helpers';
 
 async function dockComponentTreeRight(page: Page): Promise<void> {
   const tab = page.getByRole('tab', {name: 'Component Tree'});
@@ -32,6 +32,7 @@ async function dockComponentTreeRight(page: Page): Promise<void> {
   await tab.dragTo(panel, {
     targetPosition: {x: Math.round(box.width * 0.9), y: Math.round(box.height * 0.5)},
   });
+  await waitForPreviewTab(page);
 }
 
 test.beforeEach(async ({page}) => {

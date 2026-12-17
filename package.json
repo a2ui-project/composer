@@ -22,17 +22,16 @@
     "lint": "yarn workspaces foreach -A --exclude a2ui-composer-root run lint"
   },
   "resolutions": {
-    "@a2ui/web_core": "0.15.0",
-    "@google/genai": "2.11.0"
+    "@a2ui/web_core": "0.15.0"
   },
   "packageManager": "yarn@4.5.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "devDependencies": {
-    "angular-eslint": "22.6.0",
-    "eslint": "10.7.0",
-    "typescript-eslint": "8.65.0"
+    "angular-eslint": "22.8.0",
+    "eslint": "10.17.0",
+    "typescript-eslint": "8.76.0"
   },
   "type": "module"
 }

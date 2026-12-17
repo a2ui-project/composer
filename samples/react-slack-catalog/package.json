@@ -24,7 +24,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "slack-blocks-to-jsx": "1.1.2",
-    "zod": "4.6.6",
+    "zod": "4.6.7",
     "zod-to-json-schema": "3.25.2"
   },
   "devDependencies": {
@@ -33,12 +33,12 @@
     "@vitejs/plugin-react": "6.0.3",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
-    "eslint": "10.7.0",
+    "eslint": "10.17.0",
     "jsdom": "29.1.1",
-    "prettier": "3.9.6",
+    "prettier": "3.10.3",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.65.0",
-    "vite": "8.2.4",
-    "vitest": "4.1.11"
+    "typescript-eslint": "8.76.0",
+    "vite": "8.4.4",
+    "vitest": "4.1.12"
   }
 }
