@@ -31,7 +31,7 @@
   },
   "dependencies": {
     "@a2ui/web_core": "0.15.0",
-    "@modelcontextprotocol/sdk": "1.32.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "jmespath": "0.16.0",
     "re2js": "2.11.0",
     "zod": "4.6.7"
@@ -53,7 +53,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.65.0",
+    "typescript-eslint": "8.76.0",
     "vitest": "4.1.12"
   },
   "peerDependencies": {

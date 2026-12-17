@@ -17,7 +17,13 @@
 import {expect, test} from './fixtures';
 import {previewFrame} from '../src/app/preview/testing/preview-frame-locators';
 import {RENDERER_URLS} from '../src/app/preview/testing/renderer-urls';
-import {getMonacoContent, resetStorageOnce, setMonacoContent, waitForMonacoEditor} from './helpers';
+import {
+  getMonacoContent,
+  resetStorageOnce,
+  setMonacoContent,
+  waitForMonacoEditor,
+  waitForPreviewTab,
+} from './helpers';
 
 interface MonacoMarker {
   severity: number;
@@ -194,6 +200,7 @@ test.describe('Multi-Renderer v1.0 Workspace E2E Suite', () => {
         expect(draft).toContain('Book a Car');
 
         // Preview frame is rendered cleanly
+        await waitForPreviewTab(page);
         const iframe = previewFrame(page);
         await expect(iframe.getByRole('button', {name: 'Search Cars'})).toBeVisible({
           timeout: 20_000,
