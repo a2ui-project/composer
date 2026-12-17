@@ -26,7 +26,7 @@
 </div>
 
 <mat-dialog-content class="dialog-content">
-  <p class="comment-helper-text">
+  <p id="component-comment-helper" class="comment-helper-text">
     This comment will be sent to Gemini with your next message as context for this component and its
     children.
   </p>
@@ -39,6 +39,7 @@
     (ngModelChange)="commentText.set($event)"
     (keydown)="onKeyDown($event)"
     [attr.aria-label]="'Comment for #' + data.componentId"
+    aria-describedby="component-comment-helper"
     [placeholder]="'Add a comment for Gemini about #' + data.componentId + '...'"
   ></textarea>
 </mat-dialog-content>
