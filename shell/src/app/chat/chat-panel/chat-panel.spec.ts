@@ -1550,6 +1550,75 @@ describe('ChatPanel Gemini Dialogue Panel Integration', () => {
       fixture.detectChanges();
 
       expect(await harness.hasPendingCommentsBar()).toBe(false);
+      expect(document.activeElement).toBe(
+        fixture.nativeElement.querySelector('.prompt-form-field textarea'),
+      );
+    });
+
+    it('focuses the next remove button when a non-last pending comment is removed', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'first',
+        componentType: 'Button',
+        text: 'First comment',
+      });
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'second',
+        componentType: 'Text',
+        text: 'Second comment',
+      });
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'third',
+        componentType: 'Card',
+        text: 'Third comment',
+      });
+      fixture.detectChanges();
+
+      await harness.clickRemovePendingCommentAt(1);
+      fixture.detectChanges();
+
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove comment on #third');
+    });
+
+    it('focuses the previous remove button when the last pending comment is removed', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'first',
+        componentType: 'Button',
+        text: 'First comment',
+      });
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'second',
+        componentType: 'Text',
+        text: 'Second comment',
+      });
+      fixture.detectChanges();
+
+      await harness.clickRemovePendingCommentAt(1);
+      fixture.detectChanges();
+
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove comment on #first');
+    });
+
+    it('focuses the prompt textarea when the final pending comment is removed', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'only',
+        componentType: 'Button',
+        text: 'Only comment',
+      });
+      fixture.detectChanges();
+
+      await harness.clickRemovePendingCommentAt(0);
+      fixture.detectChanges();
+
+      expect(await harness.hasPendingCommentsBar()).toBe(false);
+      expect(document.activeElement).toBe(
+        fixture.nativeElement.querySelector('.prompt-form-field textarea'),
+      );
     });
 
     it('enables Send when pending comments are queued even if the prompt is empty', async () => {

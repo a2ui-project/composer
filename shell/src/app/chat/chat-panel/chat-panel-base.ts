@@ -15,12 +15,14 @@
  */
 
 import {
+  afterNextRender,
   computed,
   DestroyRef,
   Directive,
   effect,
   ElementRef,
   inject,
+  Injector,
   input,
   linkedSignal,
 } from '@angular/core';
@@ -88,6 +90,8 @@ export class AutoScroll {
 @Directive()
 export abstract class ChatPanelBase {
   private readonly destroyRef = inject(DestroyRef);
+  private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   private readonly chatCoordinator = inject(ChatCoordinator);
   protected readonly chatCleaner = inject(ChatCleaner);
   protected readonly chatState = inject(ChatState);
@@ -577,14 +581,61 @@ export abstract class ChatPanelBase {
     if (this.isLocked() || this.isReadingFiles()) {
       return;
     }
+    const removedIndex = this.pendingComments().findIndex(
+      item => item.surfaceId === comment.surfaceId && item.componentId === comment.componentId,
+    );
+    if (removedIndex === -1) {
+      return;
+    }
     this.componentComments.removeComment(comment.surfaceId, comment.componentId);
+    afterNextRender(
+      () => {
+        this.restoreFocusAfterCommentRemoval(removedIndex);
+      },
+      {injector: this.injector},
+    );
   }
 
   protected clearPendingComments(): void {
     if (this.isLocked() || this.isReadingFiles()) {
       return;
     }
+    const hadComments = this.pendingCommentCount() > 0;
     this.componentComments.clearComments();
+    if (!hadComments) {
+      return;
+    }
+    afterNextRender(
+      () => {
+        if (this.pendingCommentCount() === 0) {
+          this.focusPromptTextarea();
+        }
+      },
+      {injector: this.injector},
+    );
+  }
+
+  private restoreFocusAfterCommentRemoval(removedIndex: number): void {
+    if (this.pendingCommentCount() === 0) {
+      this.focusPromptTextarea();
+      return;
+    }
+    const removeButtons = this.elementRef.nativeElement.querySelectorAll<HTMLButtonElement>(
+      'a2ui-composer-pending-comments-bar .remove-comment-button',
+    );
+    const targetButton = removeButtons[Math.min(removedIndex, removeButtons.length - 1)];
+    if (targetButton && !targetButton.disabled) {
+      targetButton.focus();
+    }
+  }
+
+  private focusPromptTextarea(): void {
+    const promptTextarea = this.elementRef.nativeElement.querySelector<HTMLTextAreaElement>(
+      '.prompt-form-field textarea',
+    );
+    if (promptTextarea && !promptTextarea.disabled) {
+      promptTextarea.focus();
+    }
   }
 
   protected focusCommentedComponent(comment: ComponentComment): void {
