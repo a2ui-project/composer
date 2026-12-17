@@ -67,7 +67,8 @@
   let-depth="depth"
   let-parentRow="parentRow"
 >
-  @let comment = commentFor(surfaceId, node);
+  @let rowMeta = rowMetaBySurface().get(surfaceId)?.get(node.key);
+  @let hasComment = rowMeta?.hasComment ?? false;
   @let tabIndex = tabIndexFor(surfaceId, node);
   <div
     #row
@@ -79,11 +80,11 @@
     [attr.aria-expanded]="node.children.length > 0 ? isExpanded(node) : null"
     [attr.aria-selected]="isSelected(surfaceId, node)"
     [class.selected]="isSelected(surfaceId, node)"
-    [class.has-comment]="!!comment"
+    [class.has-comment]="hasComment"
     [class.missing]="node.status === 'missing'"
     [class.cycle]="node.status === 'cycle'"
     [style.padding-inline-start.px]="8 + depth * 16"
-    [matTooltip]="tooltipFor(node, comment)"
+    [matTooltip]="rowMeta?.tooltip ?? ''"
     matTooltipPosition="above"
     matTooltipClass="component-tree-tooltip"
     [matTooltipShowDelay]="250"
@@ -126,7 +127,7 @@
       @if (node.status === 'cycle') {
         <span class="badge error">cycle</span>
       }
-      @if (comment) {
+      @if (hasComment) {
         <span class="comment-indicator" role="img" aria-label="Has pending comment">
           <mat-icon class="comment-indicator-icon" aria-hidden="true">comment</mat-icon>
         </span>
@@ -139,8 +140,10 @@
         class="edit-comment-button"
         [tabIndex]="tabIndex"
         [disabled]="isLocked()"
-        [attr.aria-label]="comment ? 'Edit comment on #' + node.id : 'Add comment on #' + node.id"
-        [matTooltip]="comment ? 'Edit comment' : 'Add comment'"
+        [attr.aria-label]="
+          hasComment ? 'Edit comment on #' + node.id : 'Add comment on #' + node.id
+        "
+        [matTooltip]="hasComment ? 'Edit comment' : 'Add comment'"
         (mouseenter)="rowTooltip.hide()"
         (focus)="rowTooltip.hide()"
         (click)="openCommentDialog(surfaceId, node, $event)"

@@ -36,10 +36,7 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatTooltipModule} from '@angular/material/tooltip';
 import {HighlightComponentPayload, PreviewBridgeMessageType} from 'a2ui-bridge';
 import {ChatState} from '../../chat/chat-state/chat-state';
-import {
-  ComponentComment,
-  ComponentComments,
-} from '../../chat/component-comments/component-comments';
+import {ComponentComments} from '../../chat/component-comments/component-comments';
 import {StateSync} from '../../chat/state-sync/state-sync';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
 import {HostCommunication} from '../../shell/host-communication/host-communication';
@@ -177,6 +174,41 @@ export class ComponentTree {
     const catalog =
       this.catalogManagement.mergedActiveCatalog() ?? this.catalogManagement.activeCatalog();
     return buildComponentTrees(result.data, catalog);
+  });
+
+  protected readonly rowMetaBySurface = computed<
+    ReadonlyMap<string, ReadonlyMap<string, NodeRowMeta>>
+  >(() => {
+    const commentTextBySurface = new Map<string, Map<string, string>>();
+    for (const comment of this.componentComments.comments()) {
+      let surfaceComments = commentTextBySurface.get(comment.surfaceId);
+      if (!surfaceComments) {
+        surfaceComments = new Map<string, string>();
+        commentTextBySurface.set(comment.surfaceId, surfaceComments);
+      }
+      surfaceComments.set(comment.componentId, comment.text);
+    }
+
+    const metaBySurface = new Map<string, ReadonlyMap<string, NodeRowMeta>>();
+    for (const tree of this.trees()) {
+      const surfaceComments = commentTextBySurface.get(tree.surfaceId);
+      const metaByKey = new Map<string, NodeRowMeta>();
+      const visit = (node: ComponentTreeNode): void => {
+        const commentText = surfaceComments?.get(node.id) ?? null;
+        metaByKey.set(node.key, {
+          hasComment: commentText !== null,
+          tooltip: formatNodeTooltip(node, commentText),
+        });
+        for (const child of node.children) {
+          visit(child);
+        }
+      };
+      for (const node of surfaceRoots(tree)) {
+        visit(node);
+      }
+      metaBySurface.set(tree.surfaceId, metaByKey);
+    }
+    return metaBySurface;
   });
 
   /** Currently hovered tree row, cleared if it leaves the visible tree. */
@@ -464,36 +496,10 @@ export class ComponentTree {
     }
   }
 
-  protected tooltipFor(node: ComponentTreeNode, comment: ComponentComment | null): string {
-    const lines: string[] = [];
-    if (node.status === 'missing') {
-      lines.push(`Component "${node.id}" is not defined in this surface.`);
-    } else if (node.status === 'cycle') {
-      lines.push(
-        `Reference cycle: "${node.id}" is one of its own ancestors, so it is not expanded again.`,
-      );
-    } else {
-      if (node.template !== null) {
-        lines.push(`Rendered once per item of ${node.template || 'the data list'}.`);
-      }
-      if (node.shared) {
-        lines.push(`"${node.id}" is referenced from more than one place.`);
-      }
-    }
-    if (comment) {
-      lines.push(`Comment: ${comment.text}`);
-    }
-    return lines.join('\n');
-  }
-
-  protected commentFor(surfaceId: string, node: ComponentTreeNode): ComponentComment | null {
-    return this.componentComments.getComment(surfaceId, node.id);
-  }
-
   protected openCommentDialog(surfaceId: string, node: ComponentTreeNode, event?: Event): void {
     event?.stopPropagation();
     if (this.isLocked() || this.activeCommentDialogRef) return;
-    const existing = this.commentFor(surfaceId, node);
+    const existing = this.componentComments.getComment(surfaceId, node.id);
     const resetGenerationBefore = this.componentComments.resetGeneration();
     const componentType = node.type;
 
@@ -577,4 +583,31 @@ export class ComponentTree {
       {injector: this.injector},
     );
   }
+}
+
+interface NodeRowMeta {
+  readonly hasComment: boolean;
+  readonly tooltip: string;
+}
+
+function formatNodeTooltip(node: ComponentTreeNode, commentText: string | null): string {
+  const lines: string[] = [];
+  if (node.status === 'missing') {
+    lines.push(`Component "${node.id}" is not defined in this surface.`);
+  } else if (node.status === 'cycle') {
+    lines.push(
+      `Reference cycle: "${node.id}" is one of its own ancestors, so it is not expanded again.`,
+    );
+  } else {
+    if (node.template !== null) {
+      lines.push(`Rendered once per item of ${node.template || 'the data list'}.`);
+    }
+    if (node.shared) {
+      lines.push(`"${node.id}" is referenced from more than one place.`);
+    }
+  }
+  if (commentText !== null) {
+    lines.push(`Comment: ${commentText}`);
+  }
+  return lines.join('\n');
 }
