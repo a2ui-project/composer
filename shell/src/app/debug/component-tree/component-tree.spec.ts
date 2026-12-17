@@ -23,7 +23,7 @@ import {firstValueFrom} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {type HighlightComponentPayload, PreviewBridgeMessageType} from 'a2ui-bridge';
 import {ChatState} from '../../chat/chat-state/chat-state';
-import {ComponentCommentsService} from '../../chat/component-comments/component-comments.service';
+import {ComponentComments} from '../../chat/component-comments/component-comments';
 import {StateSync} from '../../chat/state-sync/state-sync';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
 import {HostCommunication} from '../../shell/host-communication/host-communication';
@@ -1333,13 +1333,13 @@ describe('ComponentTree', () => {
   });
 
   describe('component comments', () => {
-    let componentComments: ComponentCommentsService;
+    let componentComments: ComponentComments;
     let chatState: ChatState;
 
     beforeEach(() => {
       mergedActiveCatalog.set(MERGED_CATALOG);
       fixture.detectChanges();
-      componentComments = TestBed.inject(ComponentCommentsService);
+      componentComments = TestBed.inject(ComponentComments);
       chatState = TestBed.inject(ChatState);
     });
 

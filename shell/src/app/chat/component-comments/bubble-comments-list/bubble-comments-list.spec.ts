@@ -18,7 +18,7 @@ import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {describe, expect, it} from 'vitest';
-import {ComponentComment} from '../component-comments.service';
+import {ComponentComment} from '../component-comments';
 import {BubbleCommentsList} from './bubble-comments-list';
 import {BubbleCommentsListHarness} from './test/bubble-comments-list.harness';
 

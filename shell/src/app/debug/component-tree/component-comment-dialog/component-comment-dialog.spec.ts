@@ -18,7 +18,7 @@ import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {describe, expect, it, vi} from 'vitest';
-import {MAX_COMPONENT_COMMENT_LENGTH} from '../../../chat/component-comments/component-comments.service';
+import {MAX_COMPONENT_COMMENT_LENGTH} from '../../../chat/component-comments/component-comments';
 import {
   ComponentCommentDialog,
   ComponentCommentDialogAction,

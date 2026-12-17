@@ -35,9 +35,9 @@ import {isImageAttachment as isA2aImageAttachment} from '../a2a/a2a-attachments'
 import {ChatState, LlmLogType} from '../chat-state/chat-state';
 import {
   ComponentComment,
-  ComponentCommentsService,
+  ComponentComments,
   formatComponentCommentsPrompt,
-} from '../component-comments/component-comments.service';
+} from '../component-comments/component-comments';
 import {
   Attachment,
   CANCEL_ERROR_NAME,
@@ -147,7 +147,7 @@ export class ChatCoordinator {
   private readonly configProvider = inject(AppConfigProvider);
   private readonly stateSync = inject(StateSync);
   private readonly chatState = inject(ChatState);
-  private readonly componentComments = inject(ComponentCommentsService);
+  private readonly componentComments = inject(ComponentComments);
   private readonly llmClient = inject(LlmClient);
   private readonly rendererTool = inject(RendererTool);
   private readonly rendererSelection = inject(RendererSelection);
@@ -573,7 +573,7 @@ export class ChatCoordinator {
     const commentCatalog =
       componentComments.length > 0
         ? (this.resolveVersionCatalogs(existingUiVersion(activeDraft) ?? protocolVersion).merged ??
-          this.mergedActiveCatalog?.() ??
+          this.mergedActiveCatalog() ??
           this.catalogManagement.activeCatalog())
         : null;
     const llmContent =

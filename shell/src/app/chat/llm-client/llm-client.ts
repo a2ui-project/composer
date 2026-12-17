@@ -15,7 +15,7 @@
  */
 
 import {FailureParseResult} from '../a2ui-payload-parser/a2ui-payload-parser';
-import {ComponentComment} from '../component-comments/component-comments.service';
+import {ComponentComment} from '../component-comments/component-comments';
 
 /**
  * Defines the semantic roles for conversational message segments.

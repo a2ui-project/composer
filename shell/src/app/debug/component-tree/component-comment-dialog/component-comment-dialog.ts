@@ -22,7 +22,7 @@ import {MatIconModule} from '@angular/material/icon';
 import {
   MAX_COMPONENT_COMMENT_LENGTH,
   normalizeComponentCommentText,
-} from '../../../chat/component-comments/component-comments.service';
+} from '../../../chat/component-comments/component-comments';
 
 /** Input payload passed to {@link ComponentCommentDialog}. */
 export interface ComponentCommentDialogData {

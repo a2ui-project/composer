@@ -16,7 +16,7 @@
 
 import {Component, computed, input} from '@angular/core';
 import {MatIconModule} from '@angular/material/icon';
-import {ComponentComment, hasMultipleCommentSurfaces} from '../component-comments.service';
+import {ComponentComment, hasMultipleCommentSurfaces} from '../component-comments';
 
 /**
  * Renders sent component comments as compact cards inside a user chat bubble.

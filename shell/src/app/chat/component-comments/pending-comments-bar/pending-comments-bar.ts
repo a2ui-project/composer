@@ -21,7 +21,7 @@ import {
   ComponentComment,
   componentCommentKey,
   hasMultipleCommentSurfaces,
-} from '../component-comments.service';
+} from '../component-comments';
 
 let nextPendingCommentsListId = 0;
 

@@ -47,10 +47,7 @@ import {CustomInstructionsDialogHarness} from '../custom-instructions-dialog/tes
 import {ComposerPanelId} from '../../shell/composer-workspace/composer-panel-id';
 import {StateSync} from '../state-sync/state-sync';
 import {FileIngestionService} from '../file-ingestion/file-ingestion.service';
-import {
-  ComponentComment,
-  ComponentCommentsService,
-} from '../component-comments/component-comments.service';
+import {ComponentComment, ComponentComments} from '../component-comments/component-comments';
 
 class MockStateSync {
   readonly sessionResetNonce = signal(0);
@@ -1673,10 +1670,10 @@ describe('CopilotKitChatPanel Gemini Dialogue Panel Integration', () => {
   });
 
   describe('Pending Component Comments', () => {
-    let componentComments: ComponentCommentsService;
+    let componentComments: ComponentComments;
 
     beforeEach(() => {
-      componentComments = TestBed.inject(ComponentCommentsService);
+      componentComments = TestBed.inject(ComponentComments);
     });
 
     it('hides the pending comments bar when no comments are queued', async () => {

@@ -16,19 +16,19 @@
 
 import {signal, WritableSignal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Catalog} from '../../storage/models/catalog-storage.model';
 import {StateSync} from '../state-sync/state-sync';
 import {
   ComponentComment,
-  ComponentCommentsService,
+  ComponentComments,
   ComponentSelectionRequest,
   MAX_COMPONENT_COMMENTS_PROMPT_CHARS,
   MAX_COMPONENT_COMMENT_LENGTH,
   componentCommentKey,
   formatComponentCommentsPrompt,
   hasMultipleCommentSurfaces,
-} from './component-comments.service';
+} from './component-comments';
 
 const COMMON = 'https://a2ui.org/specification/v0_9/common_types.json#/$defs';
 
@@ -51,16 +51,16 @@ function draftWithComponents(
   ]);
 }
 
-describe('ComponentCommentsService', () => {
-  let service: ComponentCommentsService;
+describe('ComponentComments', () => {
+  let service: ComponentComments;
   let sessionResetNonce: WritableSignal<number>;
 
   beforeEach(() => {
     sessionResetNonce = signal(0);
     TestBed.configureTestingModule({
-      providers: [ComponentCommentsService, {provide: StateSync, useValue: {sessionResetNonce}}],
+      providers: [ComponentComments, {provide: StateSync, useValue: {sessionResetNonce}}],
     });
-    service = TestBed.inject(ComponentCommentsService);
+    service = TestBed.inject(ComponentComments);
   });
 
   it('starts with no pending comments', () => {
@@ -267,6 +267,15 @@ describe('ComponentCommentsService', () => {
       {surfaceId: 's', componentId: 'btn'},
       {surfaceId: 's', componentId: 'btn'},
     ]);
+  });
+
+  it('completes selectionRequests$ when destroyed', () => {
+    const completeSpy = vi.fn();
+    service.selectionRequests$.subscribe({complete: completeSpy});
+
+    TestBed.resetTestingModule();
+
+    expect(completeSpy).toHaveBeenCalledTimes(1);
   });
 });
 

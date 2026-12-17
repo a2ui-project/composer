@@ -35,10 +35,7 @@ import {
 import {CAR_BOOKING} from '../chat-service/initial-draft';
 import {Catalog, CatalogJson} from '../../storage/models/catalog-storage.model';
 import {ChatState, LlmLogEntry, LlmLogType} from '../chat-state/chat-state';
-import {
-  ComponentComment,
-  ComponentCommentsService,
-} from '../component-comments/component-comments.service';
+import {ComponentComment, ComponentComments} from '../component-comments/component-comments';
 import {
   AppConfigProvider,
   EnvMode,
@@ -112,6 +109,7 @@ class MockChatState {
 class MockStateSync {
   readonly activeDraftSignal = signal<string>('Initial draft text');
   readonly activeDraft = this.activeDraftSignal.asReadonly();
+  readonly sessionResetNonce = signal(0);
   syncActiveDraftToHistory = vi.fn();
   commitLayoutFromLlm = vi.fn((val: string) => {
     this.activeDraftSignal.set(val);
@@ -123,6 +121,7 @@ class MockStateSync {
     this.activeDraftSignal.set(
       '[{"version":"v0.9","createSurface":{"surfaceId":"sample-surface","catalogId":"basic"}}]',
     );
+    this.sessionResetNonce.update(n => n + 1);
   });
   hydrateActiveDraft = vi.fn(() => this.activeDraftSignal());
   hasEditedDraft = vi.fn(() => false);
@@ -2995,7 +2994,7 @@ I'll output bad JSON.
     });
 
     it('clears pending component comments when starting a new session', () => {
-      const componentComments = TestBed.inject(ComponentCommentsService);
+      const componentComments = TestBed.inject(ComponentComments);
       componentComments.setComment({
         surfaceId: 's1',
         componentId: 'cta_btn',
@@ -3009,7 +3008,7 @@ I'll output bad JSON.
     });
 
     it('clears pending component comments when wiping environment cache', () => {
-      const componentComments = TestBed.inject(ComponentCommentsService);
+      const componentComments = TestBed.inject(ComponentComments);
       componentComments.setComment({
         surfaceId: 's1',
         componentId: 'cta_btn',

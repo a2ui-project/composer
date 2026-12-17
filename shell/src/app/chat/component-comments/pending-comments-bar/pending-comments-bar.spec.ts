@@ -18,7 +18,7 @@ import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {Component, signal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {describe, expect, it, vi} from 'vitest';
-import {ComponentComment} from '../component-comments.service';
+import {ComponentComment} from '../component-comments';
 import {PendingCommentsBar} from './pending-comments-bar';
 import {PendingCommentsBarHarness} from './test/pending-comments-bar.harness';
 

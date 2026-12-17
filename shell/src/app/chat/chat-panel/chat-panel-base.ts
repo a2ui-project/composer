@@ -42,10 +42,7 @@ import {
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
 import {ChatCoordinator, SubmitPromptOptions} from '../chat-coordinator/chat-coordinator';
 import {ChatState} from '../chat-state/chat-state';
-import {
-  ComponentComment,
-  ComponentCommentsService,
-} from '../component-comments/component-comments.service';
+import {ComponentComment, ComponentComments} from '../component-comments/component-comments';
 import {LlmMessage, MessageRole} from '../llm-client/llm-client';
 import {PipelineStatus} from '../pipeline-status/pipeline-status';
 import {StateSync} from '../state-sync/state-sync';
@@ -95,7 +92,7 @@ export abstract class ChatPanelBase {
   private readonly chatCoordinator = inject(ChatCoordinator);
   protected readonly chatCleaner = inject(ChatCleaner);
   protected readonly chatState = inject(ChatState);
-  private readonly componentComments = inject(ComponentCommentsService);
+  private readonly componentComments = inject(ComponentComments);
   private readonly stateSync = inject(StateSync);
   private readonly dialog = inject(MatDialog);
   private readonly catalogManagement = inject(CatalogManagement);

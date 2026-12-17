@@ -38,8 +38,8 @@ import {HighlightComponentPayload, PreviewBridgeMessageType} from 'a2ui-bridge';
 import {ChatState} from '../../chat/chat-state/chat-state';
 import {
   ComponentComment,
-  ComponentCommentsService,
-} from '../../chat/component-comments/component-comments.service';
+  ComponentComments,
+} from '../../chat/component-comments/component-comments';
 import {StateSync} from '../../chat/state-sync/state-sync';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
 import {HostCommunication} from '../../shell/host-communication/host-communication';
@@ -117,7 +117,7 @@ export class ComponentTree {
   private readonly injector = inject(Injector);
   private readonly dialog = inject(MatDialog);
   private readonly chatState = inject(ChatState);
-  private readonly componentComments = inject(ComponentCommentsService);
+  private readonly componentComments = inject(ComponentComments);
   private readonly parsedDraft = computed<JsonParseResult<unknown[]>>(() => {
     const draft = this.stateSync.activeDraft();
     return draft.trim() ? tryParseJsonArray(draft) : {success: true, data: []};

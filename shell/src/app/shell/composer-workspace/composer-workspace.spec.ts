@@ -55,7 +55,7 @@ import {DataModel} from '../../debug/data-model/data-model';
 import {ComponentTree} from '../../debug/component-tree/component-tree';
 import {ComponentTreeNode} from '../../debug/component-tree/component-tree-builder';
 import {ComponentTreeHarness} from '../../debug/component-tree/test/component-tree.harness';
-import {ComponentCommentsService} from '../../chat/component-comments/component-comments.service';
+import {ComponentComments} from '../../chat/component-comments/component-comments';
 import {PropertyEditor} from '../../shared/property-editor/property-editor';
 import {PendingRpcRegistry} from '../../debug/events/pending-rpc-registry';
 
@@ -1484,7 +1484,7 @@ describe('ComposerWorkspace Dashboard', () => {
             },
           ]),
         );
-        const componentComments = TestBed.inject(ComponentCommentsService);
+        const componentComments = TestBed.inject(ComponentComments);
         componentComments.setComment({
           surfaceId: 's',
           componentId: 'title',

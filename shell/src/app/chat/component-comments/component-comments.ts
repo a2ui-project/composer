@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {computed, inject, Injectable, linkedSignal, signal} from '@angular/core';
+import {computed, DestroyRef, inject, Injectable, linkedSignal, signal} from '@angular/core';
 import {stripPrototypePollutionKeys} from 'a2ui-bridge';
 import {Observable, Subject} from 'rxjs';
 import {
@@ -295,13 +295,13 @@ export function formatComponentCommentsPrompt({
 @Injectable({
   providedIn: 'root',
 })
-export class ComponentCommentsService {
+export class ComponentComments {
   private readonly stateSync = inject(StateSync);
 
   private readonly _clearCount = signal(0);
 
   private readonly _comments = linkedSignal<number, readonly ComponentComment[]>({
-    source: () => this.stateSync.sessionResetNonce?.() ?? 0,
+    source: this.stateSync.sessionResetNonce,
     computation: () => [],
   });
 
@@ -312,7 +312,7 @@ export class ComponentCommentsService {
    * wiped via a session reset or explicit `clearComments()`.
    */
   readonly resetGeneration = computed(
-    () => `${this.stateSync.sessionResetNonce?.() ?? 0}:${this._clearCount()}`,
+    () => `${this.stateSync.sessionResetNonce()}:${this._clearCount()}`,
   );
 
   /** Ordered list of pending component comments queued for the next message. */
@@ -332,6 +332,12 @@ export class ComponentCommentsService {
   /** Emits requests to jump to and select a component in the Component Tree panel. */
   readonly selectionRequests$: Observable<ComponentSelectionRequest> =
     this.selectionRequestsSubject;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      this.selectionRequestsSubject.complete();
+    });
+  }
 
   /** Returns the pending comment for a component, or null if none exists. */
   getComment(surfaceId: string, componentId: string): ComponentComment | null {

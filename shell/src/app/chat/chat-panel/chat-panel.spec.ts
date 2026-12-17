@@ -21,10 +21,7 @@ import {ChatPanelHarness} from './test/chat-panel.harness';
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {ChatCoordinator, SubmitPromptOptions} from '../chat-coordinator/chat-coordinator';
 import {ChatState, LlmLogEntry, LlmLogType} from '../chat-state/chat-state';
-import {
-  ComponentComment,
-  ComponentCommentsService,
-} from '../component-comments/component-comments.service';
+import {ComponentComment, ComponentComments} from '../component-comments/component-comments';
 import {signal, inject} from '@angular/core';
 import {LlmMessage, MessageRole, Attachment} from '../llm-client/llm-client';
 import {PipelineStatus} from '../pipeline-status/pipeline-status';
@@ -1415,10 +1412,10 @@ describe('ChatPanel Gemini Dialogue Panel Integration', () => {
   });
 
   describe('Pending Component Comments', () => {
-    let componentComments: ComponentCommentsService;
+    let componentComments: ComponentComments;
 
     beforeEach(() => {
-      componentComments = TestBed.inject(ComponentCommentsService);
+      componentComments = TestBed.inject(ComponentComments);
     });
 
     it('hides the pending comments bar when no comments are queued', async () => {
