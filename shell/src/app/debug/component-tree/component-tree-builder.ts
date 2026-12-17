@@ -449,45 +449,61 @@ export function getSurfaceComponent(
 }
 
 /**
- * Returns the definition of component [componentId] in [surfaceId] along with its
- * unique reachable descendant component definitions in pre-order (cycle-safe and
- * capped at {@link MAX_SUBTREE_DESCENDANTS}).
+ * Pre-indexed view of surface component definitions for repeated subtree lookups
+ * against the same A2UI message list and catalog.
  */
-export function getSurfaceComponentSubtree(
+export interface SurfaceComponentIndex {
+  /**
+   * Returns the definition of component [componentId] in [surfaceId] along with its
+   * unique reachable descendant component definitions in pre-order (cycle-safe and
+   * capped at {@link MAX_SUBTREE_DESCENDANTS}).
+   */
+  getSubtree(surfaceId: string, componentId: string): SurfaceComponentSubtree;
+}
+
+/**
+ * Indexes the surfaces and component definitions described by [messages] once so
+ * callers can look up multiple component subtrees without re-parsing the draft.
+ */
+export function createSurfaceComponentIndex(
   messages: readonly unknown[],
-  surfaceId: string,
-  componentId: string,
   catalog: Catalog | null = null,
-): SurfaceComponentSubtree {
-  const state = collectSurfaces(messages).get(surfaceId);
-  const component = state?.components.get(componentId) ?? null;
-  if (!state || !component) {
-    return {component: null, descendants: [], truncated: false};
-  }
-
+): SurfaceComponentIndex {
+  const surfaces = collectSurfaces(messages);
   const schema = referenceSchemaFor(catalog);
-  const visited = new Set<string>([componentId]);
-  const descendants: Array<Record<string, unknown>> = [];
-  let truncated = false;
 
-  const walk = (current: ComponentRecord) => {
-    for (const ref of referencesOf(current, schema)) {
-      if (visited.has(ref.id)) continue;
-      visited.add(ref.id);
-      const child = state.components.get(ref.id);
-      if (!child) continue;
-      if (descendants.length >= MAX_SUBTREE_DESCENDANTS) {
-        truncated = true;
-        return;
+  return {
+    getSubtree(surfaceId: string, componentId: string): SurfaceComponentSubtree {
+      const state = surfaces.get(surfaceId);
+      const component = state?.components.get(componentId) ?? null;
+      if (!state || !component) {
+        return {component: null, descendants: [], truncated: false};
       }
-      descendants.push(child);
-      walk(child);
-      if (truncated) return;
-    }
-  };
 
-  walk(component);
-  return {component, descendants, truncated};
+      const visited = new Set<string>([componentId]);
+      const descendants: Array<Record<string, unknown>> = [];
+      let truncated = false;
+
+      const walk = (current: ComponentRecord) => {
+        for (const ref of referencesOf(current, schema)) {
+          if (visited.has(ref.id)) continue;
+          visited.add(ref.id);
+          const child = state.components.get(ref.id);
+          if (!child) continue;
+          if (descendants.length >= MAX_SUBTREE_DESCENDANTS) {
+            truncated = true;
+            return;
+          }
+          descendants.push(child);
+          walk(child);
+          if (truncated) return;
+        }
+      };
+
+      walk(component);
+      return {component, descendants, truncated};
+    },
+  };
 }
 
 function replaceLastMatchingComponent(

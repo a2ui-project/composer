@@ -34,6 +34,7 @@
     class="comment-textarea"
     rows="4"
     cdkFocusInitial
+    [attr.maxlength]="maxCommentLength"
     [ngModel]="commentText()"
     (ngModelChange)="commentText.set($event)"
     (keydown)="onKeyDown($event)"

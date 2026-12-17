@@ -17,7 +17,10 @@
 import {computed, inject, Injectable, linkedSignal, signal} from '@angular/core';
 import {stripPrototypePollutionKeys} from 'a2ui-bridge';
 import {Observable, Subject} from 'rxjs';
-import {getSurfaceComponentSubtree} from '../../debug/component-tree/component-tree-builder';
+import {
+  createSurfaceComponentIndex,
+  SurfaceComponentSubtree,
+} from '../../debug/component-tree/component-tree-builder';
 import {Catalog} from '../../storage/models/catalog-storage.model';
 import {tryParseJsonArray} from '../../utils/json';
 import {
@@ -59,6 +62,15 @@ export interface FormatComponentCommentsPromptOptions {
   readonly catalog: Catalog | null;
 }
 
+/** Maximum character length permitted for a single component comment. */
+export const MAX_COMPONENT_COMMENT_LENGTH = 2000;
+
+/**
+ * Maximum aggregate characters for the formatted component-comments section
+ * (comment text plus serialized component and descendant JSON context).
+ */
+export const MAX_COMPONENT_COMMENTS_PROMPT_CHARS = 24_000;
+
 /**
  * Returns an unambiguous canonical lookup key for a component within a surface.
  */
@@ -66,8 +78,39 @@ export function componentCommentKey(surfaceId: string, componentId: string): str
   return JSON.stringify([surfaceId, componentId]);
 }
 
+/** Trims and caps a component comment to {@link MAX_COMPONENT_COMMENT_LENGTH}. */
+export function normalizeComponentCommentText(text: string): string {
+  return text.trim().slice(0, MAX_COMPONENT_COMMENT_LENGTH).trimEnd();
+}
+
 function serializePromptJson(value: unknown): string {
   return escapeJsonForCodeFence(JSON.stringify(value));
+}
+
+function formatCommentBaseLines(
+  comment: ComponentComment,
+  index: number,
+  liveType: string | null,
+  includeMissingNote: boolean,
+): string[] {
+  const surfaceLiteral = quoteCatalogValue(comment.surfaceId);
+  const componentIdLiteral = quoteCatalogValue(comment.componentId);
+  const typeLabel = liveType ? ` (${quoteCatalogValue(liveType)})` : '';
+  const lines: string[] = [
+    `${index + 1}. Surface ${surfaceLiteral}, Component ${componentIdLiteral}${typeLabel}`,
+  ];
+  const commentLines = comment.text.split(/\r?\n/);
+  lines.push(`   Comment: ${commentLines[0]}`);
+  for (let lineIdx = 1; lineIdx < commentLines.length; lineIdx++) {
+    lines.push(`   ${commentLines[lineIdx]}`);
+  }
+  if (includeMissingNote) {
+    lines.push(
+      `   Note: Component ${componentIdLiteral} is not currently defined ` +
+        `in surface ${surfaceLiteral}.`,
+    );
+  }
+  return lines;
 }
 
 /**
@@ -93,68 +136,136 @@ export function formatComponentCommentsPrompt({
 }: FormatComponentCommentsPromptOptions): string {
   const trimmedPrompt = prompt.trim();
   const activeComments = comments
-    .map(comment => ({...comment, text: comment.text.trim()}))
+    .map(comment => ({...comment, text: normalizeComponentCommentText(comment.text)}))
     .filter(comment => comment.text.length > 0);
   if (activeComments.length === 0) {
     return trimmedPrompt;
   }
 
   const parsedDraft = draft.trim() ? tryParseJsonArray(draft) : null;
-  const draftMessages = parsedDraft?.success ? parsedDraft.data : null;
+  const surfaceIndex = parsedDraft?.success
+    ? createSurfaceComponentIndex(parsedDraft.data, catalog)
+    : null;
 
-  const formattedEntries = activeComments.map((comment, index) => {
-    const subtree = draftMessages
-      ? getSurfaceComponentSubtree(draftMessages, comment.surfaceId, comment.componentId, catalog)
-      : null;
+  const entries: Array<{
+    readonly comment: ComponentComment;
+    readonly subtree: SurfaceComponentSubtree | null;
+    readonly lines: string[];
+  }> = [];
+  let usedChars = 0;
+  let omittedCommentCount = 0;
+
+  for (let index = 0; index < activeComments.length; index++) {
+    const comment = activeComments[index];
+    const subtree = surfaceIndex?.getSubtree(comment.surfaceId, comment.componentId) ?? null;
     const rawComponent = subtree?.component ?? null;
     const liveType =
       rawComponent && typeof rawComponent['component'] === 'string'
         ? rawComponent['component']
         : comment.componentType;
-    const surfaceLiteral = quoteCatalogValue(comment.surfaceId);
-    const componentIdLiteral = quoteCatalogValue(comment.componentId);
-    const typeLabel = liveType ? ` (${quoteCatalogValue(liveType)})` : '';
-    const lines: string[] = [
-      `${index + 1}. Surface ${surfaceLiteral}, Component ${componentIdLiteral}${typeLabel}`,
-    ];
+    const lines = formatCommentBaseLines(
+      comment,
+      index,
+      liveType,
+      surfaceIndex !== null && !rawComponent,
+    );
+    const entryChars = lines.join('\n').length + (entries.length > 0 ? 2 : 0);
+    if (entries.length > 0 && usedChars + entryChars > MAX_COMPONENT_COMMENTS_PROMPT_CHARS) {
+      omittedCommentCount = activeComments.length - index;
+      break;
+    }
+    usedChars += entryChars;
+    entries.push({comment, subtree, lines});
+  }
 
-    const commentLines = comment.text.split(/\r?\n/);
-    lines.push(`   Comment: ${commentLines[0]}`);
-    for (let lineIdx = 1; lineIdx < commentLines.length; lineIdx++) {
-      lines.push(`   ${commentLines[lineIdx]}`);
+  const commentedTargetKeys = new Set(
+    entries.map(({comment}) => componentCommentKey(comment.surfaceId, comment.componentId)),
+  );
+  const emittedComponentKeys = new Set<string>();
+  let remainingContextChars = Math.max(0, MAX_COMPONENT_COMMENTS_PROMPT_CHARS - usedChars);
+  let omittedContextForBudget = false;
+
+  for (const {comment, subtree, lines} of entries) {
+    const rawComponent = subtree?.component ?? null;
+    if (!subtree || !rawComponent) {
+      continue;
+    }
+    const targetKey = componentCommentKey(comment.surfaceId, comment.componentId);
+    if (emittedComponentKeys.has(targetKey)) {
+      continue;
     }
 
-    if (subtree && rawComponent) {
-      lines.push(
-        `   Current component: ${serializePromptJson(stripPrototypePollutionKeys(rawComponent))}`,
-      );
-      if (subtree.descendants.length > 0) {
-        lines.push('   Descendant components:');
-        for (const descendant of subtree.descendants) {
-          const descIdLiteral =
-            typeof descendant['id'] === 'string' ? quoteCatalogValue(descendant['id']) : '"?"';
-          const descType =
-            typeof descendant['component'] === 'string'
-              ? ` (${quoteCatalogValue(descendant['component'])})`
-              : '';
-          const descJson = serializePromptJson(stripPrototypePollutionKeys(descendant));
-          lines.push(`   - ${descIdLiteral}${descType}: ${descJson}`);
-        }
-        if (subtree.truncated) {
-          lines.push(
-            '   - Additional descendant components omitted; see the full A2UI snapshot above.',
-          );
-        }
+    const componentLine =
+      '   Current component: ' + serializePromptJson(stripPrototypePollutionKeys(rawComponent));
+    if (componentLine.length + 1 > remainingContextChars) {
+      omittedContextForBudget = true;
+      continue;
+    }
+    lines.push(componentLine);
+    remainingContextChars -= componentLine.length + 1;
+    emittedComponentKeys.add(targetKey);
+
+    if (subtree.descendants.length === 0) {
+      continue;
+    }
+
+    const descendantLines: string[] = [];
+    const headerChars = '   Descendant components:'.length + 1;
+    let descendantBudget = remainingContextChars - headerChars;
+    for (const descendant of subtree.descendants) {
+      const descendantId = typeof descendant['id'] === 'string' ? descendant['id'] : null;
+      const descendantKey =
+        descendantId !== null ? componentCommentKey(comment.surfaceId, descendantId) : null;
+      if (
+        descendantKey !== null &&
+        (emittedComponentKeys.has(descendantKey) || commentedTargetKeys.has(descendantKey))
+      ) {
+        continue;
       }
-    } else if (draftMessages !== null) {
-      lines.push(
-        `   Note: Component ${componentIdLiteral} is not currently defined ` +
-          `in surface ${surfaceLiteral}.`,
-      );
+      const descendantIdLiteral = descendantId !== null ? quoteCatalogValue(descendantId) : '"?"';
+      const descendantType =
+        typeof descendant['component'] === 'string'
+          ? ` (${quoteCatalogValue(descendant['component'])})`
+          : '';
+      const descendantJson = serializePromptJson(stripPrototypePollutionKeys(descendant));
+      const descendantLine = `   - ${descendantIdLiteral}${descendantType}: ${descendantJson}`;
+      if (descendantLine.length + 1 > descendantBudget) {
+        omittedContextForBudget = true;
+        break;
+      }
+      descendantLines.push(descendantLine);
+      descendantBudget -= descendantLine.length + 1;
+      if (descendantKey !== null) {
+        emittedComponentKeys.add(descendantKey);
+      }
     }
+    if (descendantLines.length > 0) {
+      remainingContextChars = Math.max(0, descendantBudget);
+    }
+    if (descendantLines.length > 0 || subtree.truncated) {
+      lines.push('   Descendant components:');
+      lines.push(...descendantLines);
+      if (subtree.truncated) {
+        lines.push(
+          '   - Additional descendant components omitted; see the full A2UI snapshot above.',
+        );
+      }
+    }
+  }
 
-    return lines.join('\n');
-  });
+  const formattedEntries = entries.map(entry => entry.lines.join('\n'));
+  if (omittedContextForBudget) {
+    formattedEntries.push(
+      'Note: Additional component JSON context omitted due to prompt size budget; ' +
+        'see the full A2UI snapshot above.',
+    );
+  }
+  if (omittedCommentCount > 0) {
+    formattedEntries.push(
+      `Note: ${omittedCommentCount} additional component ` +
+        `${omittedCommentCount === 1 ? 'comment' : 'comments'} omitted due to prompt size budget.`,
+    );
+  }
 
   const rawBody = trimmedPrompt
     ? `User request:\n${trimmedPrompt}\n\nComponent comments:\n${formattedEntries.join('\n\n')}`
@@ -232,7 +343,7 @@ export class ComponentCommentsService {
    * Setting an empty or whitespace-only comment removes any existing comment for that component.
    */
   setComment(comment: ComponentComment): void {
-    const trimmedText = comment.text.trim();
+    const trimmedText = normalizeComponentCommentText(comment.text);
     if (!trimmedText) {
       this.removeComment(comment.surfaceId, comment.componentId);
       return;

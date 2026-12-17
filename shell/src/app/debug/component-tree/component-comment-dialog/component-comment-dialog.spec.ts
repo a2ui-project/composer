@@ -18,6 +18,7 @@ import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {MAT_DIALOG_DATA, MatDialogRef} from '@angular/material/dialog';
 import {describe, expect, it, vi} from 'vitest';
+import {MAX_COMPONENT_COMMENT_LENGTH} from '../../../chat/component-comments/component-comments.service';
 import {
   ComponentCommentDialog,
   ComponentCommentDialogAction,
@@ -171,6 +172,26 @@ describe('ComponentCommentDialog', () => {
     expect(closeSpy).toHaveBeenCalledWith({
       action: ComponentCommentDialogAction.SAVE,
       text: 'Use h1 style',
+    });
+  });
+
+  it('sets maxlength on the textarea to MAX_COMPONENT_COMMENT_LENGTH', async () => {
+    const {harness} = await openDialog();
+
+    expect(await harness.getMaxLength()).toBe(String(MAX_COMPONENT_COMMENT_LENGTH));
+  });
+
+  it('caps saved comments to MAX_COMPONENT_COMMENT_LENGTH', async () => {
+    const {fixture, harness, closeSpy} = await openDialog();
+    const oversized = `${'a'.repeat(MAX_COMPONENT_COMMENT_LENGTH - 1)}   extra`;
+
+    await harness.setCommentText(oversized);
+    fixture.detectChanges();
+    await harness.clickSave();
+
+    expect(closeSpy).toHaveBeenCalledWith({
+      action: ComponentCommentDialogAction.SAVE,
+      text: 'a'.repeat(MAX_COMPONENT_COMMENT_LENGTH - 1),
     });
   });
 });

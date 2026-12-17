@@ -23,6 +23,8 @@ import {
   ComponentComment,
   ComponentCommentsService,
   ComponentSelectionRequest,
+  MAX_COMPONENT_COMMENTS_PROMPT_CHARS,
+  MAX_COMPONENT_COMMENT_LENGTH,
   componentCommentKey,
   formatComponentCommentsPrompt,
   hasMultipleCommentSurfaces,
@@ -103,6 +105,17 @@ describe('ComponentCommentsService', () => {
       },
     ]);
     expect(service.getComment('s', 'btn')?.text).toBe('Use outlined variant');
+  });
+
+  it('caps stored comments at MAX_COMPONENT_COMMENT_LENGTH and trims trailing whitespace', () => {
+    service.setComment({
+      surfaceId: 's',
+      componentId: 'btn',
+      componentType: 'Button',
+      text: `  ${'x'.repeat(MAX_COMPONENT_COMMENT_LENGTH - 2)}   overflow`,
+    });
+
+    expect(service.getComment('s', 'btn')?.text).toBe('x'.repeat(MAX_COMPONENT_COMMENT_LENGTH - 2));
   });
 
   it('isolates comments with the same componentId across different surfaces', () => {
@@ -529,5 +542,231 @@ describe('formatComponentCommentsPrompt', () => {
       '- "open" ("Text"): {"id":"open","component":"Text","text":{"@path":"/label"}}',
     );
     expect(formatted).not.toContain('polluted');
+  });
+
+  it('caps individual comment text in formatted prompts at MAX_COMPONENT_COMMENT_LENGTH', () => {
+    const draft = draftWithComponents([{id: 'btn', component: 'Button'}]);
+
+    const formatted = formatComponentCommentsPrompt({
+      prompt: '',
+      comments: [
+        {
+          surfaceId: 'sample-surface',
+          componentId: 'btn',
+          componentType: 'Button',
+          text: `${'a'.repeat(MAX_COMPONENT_COMMENT_LENGTH)}OVERFLOW`,
+        },
+      ],
+      draft,
+      catalog: TEST_CATALOG,
+    });
+
+    expect(formatted).toContain(`Comment: ${'a'.repeat(MAX_COMPONENT_COMMENT_LENGTH)}`);
+    expect(formatted).not.toContain('OVERFLOW');
+  });
+
+  it('deduplicates shared and nested definitions when both parent and child are commented (parent first)', () => {
+    const draft = draftWithComponents([
+      {id: 'root', component: 'Column', children: ['book_button', 'caption']},
+      {id: 'book_button', component: 'Button', child: 'book_button_text'},
+      {id: 'book_button_text', component: 'Text', text: 'Search Cars'},
+      {id: 'caption', component: 'Text', text: 'Footer'},
+    ]);
+
+    const formatted = formatComponentCommentsPrompt({
+      prompt: '',
+      comments: [
+        {surfaceId: 'sample-surface', componentId: 'root', componentType: 'Column', text: 'Center'},
+        {
+          surfaceId: 'sample-surface',
+          componentId: 'book_button',
+          componentType: 'Button',
+          text: 'Make primary',
+        },
+      ],
+      draft,
+      catalog: TEST_CATALOG,
+    });
+
+    expect(formatted.match(/"id":"book_button","component":"Button"/g)).toHaveLength(1);
+    expect(formatted.match(/"id":"book_button_text","component":"Text"/g)).toHaveLength(1);
+    expect(formatted.match(/"id":"caption","component":"Text"/g)).toHaveLength(1);
+    expect(formatted).toContain(
+      '   Current component: {"id":"book_button","component":"Button","child":"book_button_text"}',
+    );
+  });
+
+  it('deduplicates shared and nested definitions when child is commented before parent', () => {
+    const draft = draftWithComponents([
+      {id: 'root', component: 'Column', children: ['book_button']},
+      {id: 'book_button', component: 'Button', child: 'book_button_text'},
+      {id: 'book_button_text', component: 'Text', text: 'Search Cars'},
+    ]);
+
+    const formatted = formatComponentCommentsPrompt({
+      prompt: '',
+      comments: [
+        {
+          surfaceId: 'sample-surface',
+          componentId: 'book_button',
+          componentType: 'Button',
+          text: 'Make primary',
+        },
+        {surfaceId: 'sample-surface', componentId: 'root', componentType: 'Column', text: 'Center'},
+      ],
+      draft,
+      catalog: TEST_CATALOG,
+    });
+
+    expect(formatted.match(/"id":"book_button","component":"Button"/g)).toHaveLength(1);
+    expect(formatted.match(/"id":"book_button_text","component":"Text"/g)).toHaveLength(1);
+    expect(formatted).toContain(
+      '   Current component: {"id":"root","component":"Column","children":["book_button"]}',
+    );
+  });
+
+  it('does not suppress definitions with the same componentId on different surfaces', () => {
+    const draft = JSON.stringify([
+      {version: 'v0.9', createSurface: {surfaceId: 'first', catalogId: 'test-catalog'}},
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 'first',
+          components: [
+            {id: 'root', component: 'Column', children: ['shared_id']},
+            {id: 'shared_id', component: 'Text', text: 'First surface'},
+          ],
+        },
+      },
+      {version: 'v0.9', createSurface: {surfaceId: 'second', catalogId: 'test-catalog'}},
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 'second',
+          components: [
+            {id: 'root', component: 'Column', children: ['shared_id']},
+            {id: 'shared_id', component: 'Text', text: 'Second surface'},
+          ],
+        },
+      },
+    ]);
+
+    const formatted = formatComponentCommentsPrompt({
+      prompt: '',
+      comments: [
+        {surfaceId: 'first', componentId: 'root', componentType: 'Column', text: 'Note 1'},
+        {surfaceId: 'second', componentId: 'root', componentType: 'Column', text: 'Note 2'},
+      ],
+      draft,
+      catalog: TEST_CATALOG,
+    });
+
+    expect(formatted).toContain('"text":"First surface"');
+    expect(formatted).toContain('"text":"Second surface"');
+  });
+
+  it('enforces the aggregate prompt budget by omitting excess component JSON while keeping comment text', () => {
+    const largeText = 'L'.repeat(10_000);
+    const draft = draftWithComponents([
+      {id: 'first', component: 'Text', text: largeText},
+      {id: 'second', component: 'Text', text: largeText},
+      {id: 'third', component: 'Text', text: largeText},
+    ]);
+
+    const formatted = formatComponentCommentsPrompt({
+      prompt: 'Keep prompt intact',
+      comments: [
+        {surfaceId: 'sample-surface', componentId: 'first', componentType: 'Text', text: 'Note 1'},
+        {surfaceId: 'sample-surface', componentId: 'second', componentType: 'Text', text: 'Note 2'},
+        {surfaceId: 'sample-surface', componentId: 'third', componentType: 'Text', text: 'Note 3'},
+      ],
+      draft,
+      catalog: TEST_CATALOG,
+    });
+
+    expect(formatted).toContain('Keep prompt intact');
+    expect(formatted).toContain('Comment: Note 1');
+    expect(formatted).toContain('Comment: Note 2');
+    expect(formatted).toContain('Comment: Note 3');
+    expect(
+      formatted.match(
+        /Note: Additional component JSON context omitted due to prompt size budget; see the full A2UI snapshot above\./g,
+      ),
+    ).toHaveLength(1);
+    expect(formatted.match(/"""/g)).toHaveLength(2);
+    expect(formatted).toContain('Current component: {"id":"first"');
+    expect(formatted).toContain('Current component: {"id":"second"');
+    expect(formatted).not.toContain('Current component: {"id":"third"');
+  });
+
+  it('omits oversized descendants when the aggregate prompt budget is exhausted', () => {
+    const draft = draftWithComponents([
+      {id: 'root', component: 'Column', children: ['small_child', 'huge_child']},
+      {id: 'small_child', component: 'Text', text: 'Fits'},
+      {id: 'huge_child', component: 'Text', text: 'H'.repeat(MAX_COMPONENT_COMMENTS_PROMPT_CHARS)},
+    ]);
+
+    const formatted = formatComponentCommentsPrompt({
+      prompt: '',
+      comments: [
+        {surfaceId: 'sample-surface', componentId: 'root', componentType: 'Column', text: 'Polish'},
+      ],
+      draft,
+      catalog: TEST_CATALOG,
+    });
+
+    expect(formatted).toContain('"id":"small_child"');
+    expect(formatted).not.toContain('"id":"huge_child"');
+    expect(formatted).toContain(
+      'Note: Additional component JSON context omitted due to prompt size budget; see the full A2UI snapshot above.',
+    );
+  });
+
+  it('does not re-emit component JSON or descendants for duplicate comments on the same target', () => {
+    const childIds = Array.from({length: 30}, (_, index) => `item_${index}`);
+    const draft = draftWithComponents([
+      {id: 'root', component: 'Column', children: childIds},
+      ...childIds.map(id => ({id, component: 'Text', text: id})),
+    ]);
+
+    const formatted = formatComponentCommentsPrompt({
+      prompt: '',
+      comments: [
+        {surfaceId: 'sample-surface', componentId: 'root', componentType: 'Column', text: 'First'},
+        {surfaceId: 'sample-surface', componentId: 'root', componentType: 'Column', text: 'Second'},
+      ],
+      draft,
+      catalog: TEST_CATALOG,
+    });
+
+    expect(formatted).toContain('Comment: First');
+    expect(formatted).toContain('Comment: Second');
+    expect(formatted.match(/Current component:/g)).toHaveLength(1);
+    expect(formatted.match(/Descendant components:/g)).toHaveLength(1);
+    expect(formatted.match(/Additional descendant components omitted/g)).toHaveLength(1);
+  });
+
+  it('omits trailing comments when total comment text alone exceeds the aggregate prompt budget', () => {
+    const maxComment = 'c'.repeat(MAX_COMPONENT_COMMENT_LENGTH);
+    const comments: ComponentComment[] = Array.from({length: 15}, (_, index) => ({
+      surfaceId: 'sample-surface',
+      componentId: `item_${index}`,
+      componentType: 'Text',
+      text: maxComment,
+    }));
+
+    const formatted = formatComponentCommentsPrompt({
+      prompt: '',
+      comments,
+      draft: '',
+      catalog: TEST_CATALOG,
+    });
+
+    expect(formatted).toContain('Component "item_0"');
+    expect(formatted).not.toContain('Component "item_14"');
+    expect(formatted).toMatch(
+      /Note: \d+ additional component comments? omitted due to prompt size budget\./,
+    );
+    expect(formatted.match(/"""/g)).toHaveLength(2);
   });
 });

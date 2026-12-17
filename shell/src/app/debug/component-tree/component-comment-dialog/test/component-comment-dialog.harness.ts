@@ -43,6 +43,10 @@ export class ComponentCommentDialogHarness extends ComponentHarness {
     return (await this.getTextareaElement()).getProperty<string>('value');
   }
 
+  async getMaxLength(): Promise<string | null> {
+    return (await this.getTextareaElement()).getAttribute('maxlength');
+  }
+
   async setCommentText(value: string): Promise<void> {
     const textarea = await this.getTextareaElement();
     await textarea.setInputValue(value);

@@ -19,6 +19,10 @@ import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {MAT_DIALOG_DATA, MatDialogModule, MatDialogRef} from '@angular/material/dialog';
 import {MatIconModule} from '@angular/material/icon';
+import {
+  MAX_COMPONENT_COMMENT_LENGTH,
+  normalizeComponentCommentText,
+} from '../../../chat/component-comments/component-comments.service';
 
 /** Input payload passed to {@link ComponentCommentDialog}. */
 export interface ComponentCommentDialogData {
@@ -54,6 +58,7 @@ export class ComponentCommentDialog {
     MatDialogRef<ComponentCommentDialog, ComponentCommentDialogResult>,
   );
   protected readonly data = inject<ComponentCommentDialogData>(MAT_DIALOG_DATA);
+  protected readonly maxCommentLength = MAX_COMPONENT_COMMENT_LENGTH;
 
   protected readonly commentText = signal<string>(this.data.existingComment ?? '');
   protected readonly hasExistingComment = Boolean(this.data.existingComment?.trim());
@@ -67,7 +72,7 @@ export class ComponentCommentDialog {
   }
 
   protected save(): void {
-    const trimmed = this.commentText().trim();
+    const trimmed = normalizeComponentCommentText(this.commentText());
     if (!trimmed) {
       return;
     }

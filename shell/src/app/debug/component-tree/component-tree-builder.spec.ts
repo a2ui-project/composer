@@ -19,8 +19,8 @@ import {Catalog} from '../../storage/models/catalog-storage.model';
 import {
   ComponentTreeNode,
   buildComponentTrees,
+  createSurfaceComponentIndex,
   getSurfaceComponent,
-  getSurfaceComponentSubtree,
   updateSurfaceComponent,
 } from './component-tree-builder';
 
@@ -670,7 +670,7 @@ describe('updateSurfaceComponent', () => {
   });
 });
 
-describe('getSurfaceComponentSubtree', () => {
+describe('createSurfaceComponentIndex', () => {
   it('returns the component and unique reachable descendants in pre-order using catalog slots', () => {
     const messages = surface([
       {id: 'root', component: 'Column', children: ['modal', 'sibling']},
@@ -681,7 +681,7 @@ describe('getSurfaceComponentSubtree', () => {
       {id: 'sibling', component: 'Text', text: 'Outside'},
     ]);
 
-    const subtree = getSurfaceComponentSubtree(messages, 's', 'modal', CATALOG);
+    const subtree = createSurfaceComponentIndex(messages, CATALOG).getSubtree('s', 'modal');
 
     expect(subtree).toEqual({
       component: {id: 'modal', component: 'Modal', trigger: 'open', content: 'card'},
@@ -702,7 +702,7 @@ describe('getSurfaceComponentSubtree', () => {
       {id: 'sharedLeaf', component: 'Text', text: 'Shared'},
     ]);
 
-    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', CATALOG);
+    const subtree = createSurfaceComponentIndex(messages, CATALOG).getSubtree('s', 'root');
 
     expect(subtree.component?.['id']).toBe('root');
     expect(subtree.descendants.map(component => component['id'])).toEqual([
@@ -715,13 +715,14 @@ describe('getSurfaceComponentSubtree', () => {
 
   it('returns an empty subtree when the surface or target component does not exist', () => {
     const messages = surface([{id: 'root', component: 'Column', children: []}]);
+    const index = createSurfaceComponentIndex(messages, CATALOG);
 
-    expect(getSurfaceComponentSubtree(messages, 'unknown', 'root', CATALOG)).toEqual({
+    expect(index.getSubtree('unknown', 'root')).toEqual({
       component: null,
       descendants: [],
       truncated: false,
     });
-    expect(getSurfaceComponentSubtree(messages, 's', 'missing', CATALOG)).toEqual({
+    expect(index.getSubtree('s', 'missing')).toEqual({
       component: null,
       descendants: [],
       truncated: false,
@@ -736,7 +737,7 @@ describe('getSurfaceComponentSubtree', () => {
       ...childIds.map(id => ({id, component: 'Text', text: id})),
     ]);
 
-    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', CATALOG);
+    const subtree = createSurfaceComponentIndex(messages, CATALOG).getSubtree('s', 'root');
 
     expect(subtree.descendants.length).toBe(25);
     expect(subtree.truncated).toBe(false);
@@ -751,12 +752,52 @@ describe('getSurfaceComponentSubtree', () => {
       {id: 'branchB', component: 'Text', text: 'Should be omitted'},
     ]);
 
-    const subtree = getSurfaceComponentSubtree(messages, 's', 'root', CATALOG);
+    const subtree = createSurfaceComponentIndex(messages, CATALOG).getSubtree('s', 'root');
 
     expect(subtree.component?.['id']).toBe('root');
     // MAX_SUBTREE_DESCENDANTS caps prompt context at 25 descendants (branchA + 24 nested items).
     expect(subtree.descendants.length).toBe(25);
     expect(subtree.descendants.some(component => component['id'] === 'branchB')).toBe(false);
     expect(subtree.truncated).toBe(true);
+  });
+
+  it('reuses a single surface index across multiple subtree lookups', () => {
+    const messages = [
+      {version: 'v0.9', createSurface: {surfaceId: 'first', catalogId: 'test'}},
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 'first',
+          components: [
+            {id: 'root', component: 'Column', children: ['card']},
+            {id: 'card', component: 'Card', child: 'label'},
+            {id: 'label', component: 'Text', text: 'First'},
+          ],
+        },
+      },
+      {version: 'v0.9', createSurface: {surfaceId: 'second', catalogId: 'test'}},
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 'second',
+          components: [{id: 'label', component: 'Text', text: 'Second'}],
+        },
+      },
+    ];
+
+    const index = createSurfaceComponentIndex(messages, CATALOG);
+    const firstCard = index.getSubtree('first', 'card');
+    const secondLabel = index.getSubtree('second', 'label');
+
+    expect(firstCard).toEqual({
+      component: {id: 'card', component: 'Card', child: 'label'},
+      descendants: [{id: 'label', component: 'Text', text: 'First'}],
+      truncated: false,
+    });
+    expect(secondLabel).toEqual({
+      component: {id: 'label', component: 'Text', text: 'Second'},
+      descendants: [],
+      truncated: false,
+    });
   });
 });
