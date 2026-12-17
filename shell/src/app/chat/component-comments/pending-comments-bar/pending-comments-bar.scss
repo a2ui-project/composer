@@ -116,7 +116,8 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
-  padding: 4px 4px 4px 8px;
+  padding-block: 4px;
+  padding-inline: 8px 4px;
   border: 1px solid var(--mat-sys-outline-variant);
   border-radius: var(--pending-comments-item-radius, 6px);
   background-color: var(--mat-sys-surface-container);
@@ -134,7 +135,7 @@
   border: none;
   background: none;
   color: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 
   &:hover .pending-comment-id {

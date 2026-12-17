@@ -26,6 +26,10 @@
   font-family: Roboto, 'Helvetica Neue', sans-serif;
   font-size: 13px;
   color: var(--mat-sys-on-surface);
+
+  &:has(.surface) {
+    min-width: max-content;
+  }
 }
 
 code {
@@ -65,12 +69,20 @@ code {
   align-items: center;
   gap: 6px;
   min-height: 28px;
-  padding-right: 4px;
+  padding-inline-end: 4px;
   cursor: pointer;
   white-space: nowrap;
 
+  &:focus-within .tree-action-cell {
+    background: var(--mat-sys-surface);
+  }
+
   &:hover {
     background: var(--mat-sys-surface-container-high);
+
+    .tree-action-cell {
+      background: var(--mat-sys-surface-container-high);
+    }
   }
 
   &:focus-visible {
@@ -85,6 +97,11 @@ code {
   &.selected {
     background: var(--mat-sys-secondary-container);
     color: var(--mat-sys-on-secondary-container);
+
+    &:hover .tree-action-cell,
+    &:focus-within .tree-action-cell {
+      background: var(--mat-sys-secondary-container);
+    }
 
     .via,
     .id,
@@ -113,9 +130,12 @@ code {
 }
 
 .tree-action-cell {
+  position: sticky;
+  inset-inline-end: 4px;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  border-radius: 50%;
 }
 
 .toggle,
@@ -166,7 +186,7 @@ code {
 .comment-indicator {
   display: inline-flex;
   align-items: center;
-  margin-left: 2px;
+  margin-inline-start: 2px;
   color: var(--mat-sys-primary);
 }
 
