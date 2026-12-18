@@ -1411,6 +1411,33 @@ describe('ComponentTree', () => {
       expect(dispatchSpy).not.toHaveBeenCalled();
     });
 
+    it('returns focus to the current row on ArrowLeft from the edit icon button without collapsing or jumping to the parent', async () => {
+      await harness.pressKeyOnEditCommentForRow('#modal', TestKey.LEFT_ARROW);
+      const focusedAfterParent = await harness.getFocusedRowId();
+      const modalExpanded = (await harness.getRows()).find(row => row.id === '#modal')?.expanded;
+
+      await harness.pressKeyOnEditCommentForRow('#open', TestKey.LEFT_ARROW);
+      const focusedAfterLeaf = await harness.getFocusedRowId();
+
+      expect(focusedAfterParent).toBe('#modal');
+      expect(modalExpanded).toBe(true);
+      expect(focusedAfterLeaf).toBe('#open');
+    });
+
+    it('does not expand a node or move focus on ArrowRight from the edit icon button', async () => {
+      await harness.pressKeyOnEditCommentForRow('#modal', TestKey.RIGHT_ARROW);
+      const focusedAfterExpanded = await harness.getFocusedRowId();
+
+      await harness.toggleRow('#modal');
+      await harness.pressKeyOnEditCommentForRow('#modal', TestKey.RIGHT_ARROW);
+      const focusedAfterCollapsed = await harness.getFocusedRowId();
+      const modalExpanded = (await harness.getRows()).find(row => row.id === '#modal')?.expanded;
+
+      expect(focusedAfterExpanded).toBeNull();
+      expect(focusedAfterCollapsed).toBeNull();
+      expect(modalExpanded).toBe(false);
+    });
+
     it('pre-fills an existing comment in edit mode and discards edits on Cancel', async () => {
       const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
       componentComments.setComment({

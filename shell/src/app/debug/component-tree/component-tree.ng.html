@@ -149,6 +149,8 @@
         (click)="openCommentDialog(surfaceId, node, $event)"
         (keydown.enter)="$event.stopPropagation()"
         (keydown.space)="$event.stopPropagation()"
+        (keydown.arrowLeft)="$event.preventDefault(); $event.stopPropagation(); row.focus()"
+        (keydown.arrowRight)="$event.preventDefault(); $event.stopPropagation()"
       >
         <mat-icon aria-hidden="true">edit</mat-icon>
       </button>
