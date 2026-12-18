@@ -49,6 +49,7 @@
           <button
             type="button"
             class="pending-comment-target"
+            aria-description="Selects this component in the Component Tree"
             [title]="comment.surfaceId + ' · #' + comment.componentId + ': ' + comment.text"
             (click)="selectComment.emit(comment)"
           >
