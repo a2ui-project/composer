@@ -53,11 +53,15 @@ export class ComponentCommentDialogHarness extends ComponentHarness {
     await textarea.dispatchEvent('input');
   }
 
-  async pressKeyInTextarea(key: string, modifiers?: {shiftKey?: boolean}): Promise<void> {
+  async pressKeyInTextarea(
+    key: string,
+    options?: {shiftKey?: boolean; isComposing?: boolean},
+  ): Promise<void> {
     const textarea = await this.getTextareaElement();
     await textarea.dispatchEvent('keydown', {
       key,
-      shiftKey: !!modifiers?.shiftKey,
+      shiftKey: options?.shiftKey ?? false,
+      isComposing: options?.isComposing ?? false,
     });
   }
 

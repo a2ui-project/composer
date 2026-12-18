@@ -1800,6 +1800,20 @@ describe('ChatPanel Gemini Dialogue Panel Integration', () => {
       expect(componentComments.count()).toBe(0);
     });
 
+    it('disables clearing and removing pending comments while a programmatic stream is active', async () => {
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'book_btn',
+        componentType: 'Button',
+        text: 'Make primary',
+      });
+      chatStateMock.setProgrammaticStreamActive(true);
+      fixture.detectChanges();
+
+      expect(await harness.isClearPendingCommentsDisabled()).toBe(true);
+      expect(await harness.isRemovePendingCommentDisabledAt(0)).toBe(true);
+    });
+
     it('aborts screenshot submission and clears reading state if comments are wiped during capture', async () => {
       let resolveScreenshot!: (value: string) => void;
       let markScreenshotStarted!: () => void;
@@ -1996,20 +2010,14 @@ describe('ChatPanel Gemini Dialogue Panel Integration', () => {
       ]);
     });
 
-    it('retries failed turns with their original comments without rendering cards on the error bubble or clearing live pending comments', async () => {
+    it('retries failed turns with their original comments without rendering cards on the error bubble or clearing an identical live pending comment', async () => {
       const failedComment: ComponentComment = {
         surfaceId: 's1',
         componentId: 'book_btn',
         componentType: 'Button',
         text: 'Make primary',
       };
-      const liveComment: ComponentComment = {
-        surfaceId: 's1',
-        componentId: 'title',
-        componentType: 'Text',
-        text: 'New unrelated comment',
-      };
-      componentComments.setComment(liveComment);
+      componentComments.setComment(failedComment);
       chatStateMock.setChatHistory([
         {
           role: MessageRole.ERROR,
@@ -2031,7 +2039,7 @@ describe('ChatPanel Gemini Dialogue Panel Integration', () => {
         retryOfPromptId: 'prompt-c1',
         componentComments: [failedComment],
       });
-      expect(componentComments.comments()).toEqual([liveComment]);
+      expect(componentComments.comments()).toEqual([failedComment]);
     });
 
     it('retries plain failed turns without attaching or clearing live pending comments', async () => {

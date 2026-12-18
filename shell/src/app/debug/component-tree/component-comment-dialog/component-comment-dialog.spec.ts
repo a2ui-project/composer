@@ -118,6 +118,16 @@ describe('ComponentCommentDialog', () => {
     expect(closeSpy).not.toHaveBeenCalled();
   });
 
+  it('keeps the dialog open when Enter is pressed during IME composition', async () => {
+    const {fixture, harness, closeSpy} = await openDialog();
+    await harness.setCommentText('Make primary');
+    fixture.detectChanges();
+
+    await harness.pressKeyInTextarea('Enter', {isComposing: true});
+
+    expect(closeSpy).not.toHaveBeenCalled();
+  });
+
   it('saves trimmed comment text when Enter is pressed in the textarea', async () => {
     const {fixture, harness, closeSpy} = await openDialog();
     await harness.setCommentText('  Make primary  ');

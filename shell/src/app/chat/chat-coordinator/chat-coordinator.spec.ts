@@ -27,6 +27,7 @@ import {describe, it, expect, beforeEach, vi} from 'vitest';
 import {RendererSelection} from '../renderer-selection/renderer-selection';
 import {RendererTool} from '../renderer-selection/renderer-tool';
 import {ChatCoordinator} from './chat-coordinator';
+import {ChatErrorFormatterService} from '../chat-error-formatter/chat-error-formatter.service';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
 import {
   createFakeCatalogManagement,
@@ -2964,6 +2965,22 @@ I'll output bad JSON.
       expect(sentUserMessage?.content).toContain('Comment: Change the label to Book Now');
     });
 
+    it('ignores submissions with an empty prompt and whitespace-only comments', async () => {
+      await service.submitPrompt('   ', [], {
+        componentComments: [
+          {
+            surfaceId: 's1',
+            componentId: 'cta_btn',
+            componentType: 'Button',
+            text: '   \n\t  ',
+          },
+        ],
+      });
+
+      expect(llmClientMock.chatStream).not.toHaveBeenCalled();
+      expect(chatStateMock.chatHistory()).toEqual([]);
+    });
+
     it('preserves componentComments on retryable error bubbles even when prompt text is empty', async () => {
       const comment: ComponentComment = {
         surfaceId: 's1',
@@ -2993,6 +3010,34 @@ I'll output bad JSON.
       );
     });
 
+    it('omits componentComments on non-retryable error bubbles', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      };
+      vi.spyOn(TestBed.inject(ChatErrorFormatterService), 'parseError').mockReturnValueOnce({
+        errorTitle: 'Fatal Failure',
+        errorMessage: 'Request cannot be retried.',
+        errorTip: '',
+        isRetryable: false,
+        showDetails: false,
+        isConnectivityFailure: false,
+      });
+      llmClientMock.chatStream.mockRejectedValueOnce(new Error('Fatal error'));
+
+      await service.submitPrompt('', [], {
+        promptId: 'comment-non-retryable-1',
+        componentComments: [comment],
+      });
+
+      const errorTurn = chatStateMock.chatHistory().at(-1);
+      expect(errorTurn?.role).toBe(MessageRole.ERROR);
+      expect(errorTurn?.isRetryable).toBeUndefined();
+      expect(errorTurn?.componentComments).toBeUndefined();
+    });
+
     it('clears pending component comments when starting a new session', () => {
       const componentComments = TestBed.inject(ComponentComments);
       componentComments.setComment({
@@ -3019,6 +3064,36 @@ I'll output bad JSON.
       service.wipeEnvironmentCache();
 
       expect(componentComments.count()).toBe(0);
+    });
+
+    it('clears pending component comments when the renderer changes with an unedited canvas', async () => {
+      const componentComments = TestBed.inject(ComponentComments);
+      componentComments.setComment({
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      });
+
+      await changeRenderer();
+
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('keeps pending component comments when the renderer changes after an edit', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(true);
+      const componentComments = TestBed.inject(ComponentComments);
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Change the label to Book Now',
+      };
+      componentComments.setComment(comment);
+
+      await changeRenderer();
+
+      expect(componentComments.comments()).toEqual([comment]);
     });
 
     it('resolves commented descendants using the draft protocol version catalog even when the prompt switches to v1.0', async () => {
