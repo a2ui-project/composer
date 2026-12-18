@@ -1647,7 +1647,7 @@ describe('ComponentTree', () => {
       expect(await harness.getEditCommentTabIndexForRow('#open')).toBe(0);
     });
 
-    it('expands collapsed ancestors, selects, and scrolls the target component into view on selectionRequests$ without opening the dialog', async () => {
+    it('expands collapsed ancestors, selects, focuses, and scrolls the target component into view on selectionRequests$ without opening the dialog', async () => {
       const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
       const scrollSpy = vi.fn();
       const originalDescriptor = Object.getOwnPropertyDescriptor(
@@ -1670,6 +1670,7 @@ describe('ComponentTree', () => {
         expect(await harness.getRowIds()).toEqual(['#root', '#modal', '#open', '#body']);
         expect(component.selected()?.id).toBe('open');
         expect((await harness.getRows()).find(row => row.id === '#open')?.selected).toBe(true);
+        expect(await harness.getFocusedRowId()).toBe('#open');
         expect(scrollSpy).toHaveBeenCalledWith({block: 'nearest'});
         expect(await rootLoader.getAllHarnesses(ComponentCommentDialogHarness)).toEqual([]);
       } finally {

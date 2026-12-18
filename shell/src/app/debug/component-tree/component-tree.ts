@@ -579,6 +579,7 @@ export class ComponentTree {
         const selectedRow =
           this.elementRef.nativeElement.querySelector<HTMLElement>('.tree-row.selected');
         selectedRow?.scrollIntoView?.({block: 'nearest'});
+        selectedRow?.focus({preventScroll: true});
       },
       {injector: this.injector},
     );
