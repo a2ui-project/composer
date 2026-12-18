@@ -73,7 +73,8 @@ code {
   cursor: pointer;
   white-space: nowrap;
 
-  &:focus-within .tree-action-cell {
+  &:focus-visible .tree-action-cell,
+  &:has(:focus-visible) .tree-action-cell {
     background: var(--mat-sys-surface);
   }
 
@@ -99,7 +100,8 @@ code {
     color: var(--mat-sys-on-secondary-container);
 
     &:hover .tree-action-cell,
-    &:focus-within .tree-action-cell {
+    &:focus-visible .tree-action-cell,
+    &:has(:focus-visible) .tree-action-cell {
       background: var(--mat-sys-secondary-container);
     }
 
@@ -211,7 +213,8 @@ code {
   transition: opacity 0.15s ease-in-out;
 
   .tree-row:hover &,
-  .tree-row:focus-within & {
+  .tree-row:focus-visible &,
+  &:focus-visible {
     opacity: 1;
 
     &:disabled {
