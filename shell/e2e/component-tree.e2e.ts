@@ -401,11 +401,20 @@ test.describe('Component Tree Panel', () => {
 
     await expect.poll(async () => (await getCapturedGeminiRequests(page)).length).toBe(1);
     const [capturedRequest] = await getCapturedGeminiRequests(page);
-    const serializedBody = JSON.stringify(capturedRequest.body);
-    expect(serializedBody).toContain('## Component Comments');
-    expect(serializedBody).toContain('Rename button to Reserve Now');
-    expect(serializedBody).toContain('book_button');
-    expect(serializedBody).toContain('book_button_text');
+    const body = capturedRequest.body as {
+      contents?: Array<{role?: string; parts?: Array<{text?: string}>}>;
+    };
+    const lastUserTurn = body.contents?.filter(content => content.role === 'user').at(-1);
+    const commentPromptText =
+      (lastUserTurn?.parts ?? [])
+        .map(part => part.text)
+        .filter((text): text is string => typeof text === 'string')
+        .at(-1) ?? '';
+    expect(commentPromptText).toMatch(/^## Component Comments/);
+    expect(commentPromptText).toContain('Rename button to Reserve Now');
+    expect(commentPromptText).toContain('Current component: {"id":"book_button"');
+    expect(commentPromptText).toContain('Descendant components:');
+    expect(commentPromptText).toContain('- "book_button_text" ("Text"):');
 
     await page.getByRole('tab', {name: 'Rendered A2UI Preview'}).click();
     await expect(previewFrame(page).getByRole('button', {name: 'Reserve Now'})).toBeVisible({
