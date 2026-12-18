@@ -386,6 +386,38 @@ export class ComponentComments {
     });
   }
 
+  /**
+   * Re-queues previously submitted comments without overwriting any newer
+   * comment already authored for the same `(surfaceId, componentId)`.
+   */
+  restoreComments(comments: readonly ComponentComment[]): void {
+    if (comments.length === 0) {
+      return;
+    }
+    const seenKeys = new Set(this.commentsByKey().keys());
+    const additions: ComponentComment[] = [];
+    for (const comment of comments) {
+      const trimmedText = normalizeComponentCommentText(comment.text);
+      if (!trimmedText) {
+        continue;
+      }
+      const key = componentCommentKey(comment.surfaceId, comment.componentId);
+      if (seenKeys.has(key)) {
+        continue;
+      }
+      seenKeys.add(key);
+      additions.push({
+        surfaceId: comment.surfaceId,
+        componentId: comment.componentId,
+        componentType: comment.componentType,
+        text: trimmedText,
+      });
+    }
+    if (additions.length > 0) {
+      this._comments.update(current => [...current, ...additions]);
+    }
+  }
+
   /** Clears all pending component comments. */
   clearComments(): void {
     this._clearCount.update(count => count + 1);

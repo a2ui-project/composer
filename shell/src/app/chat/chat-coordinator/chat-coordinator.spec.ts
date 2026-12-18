@@ -3008,9 +3008,10 @@ I'll output bad JSON.
           promptId: 'comment-only-1',
         }),
       );
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([]);
     });
 
-    it('omits componentComments on non-retryable error bubbles', async () => {
+    it('omits componentComments on non-retryable error bubbles and restores them to pending comments', async () => {
       const comment: ComponentComment = {
         surfaceId: 's1',
         componentId: 'cta_btn',
@@ -3036,6 +3037,7 @@ I'll output bad JSON.
       expect(errorTurn?.role).toBe(MessageRole.ERROR);
       expect(errorTurn?.isRetryable).toBeUndefined();
       expect(errorTurn?.componentComments).toBeUndefined();
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([comment]);
     });
 
     it('clears pending component comments when starting a new session', () => {
@@ -3341,6 +3343,7 @@ I'll output bad JSON.
           isRefusal: true,
         }),
       );
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([comment]);
 
       const v10Response =
         '{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Text","text":"Hi"}]}}';
@@ -3356,6 +3359,161 @@ I'll output bad JSON.
       expect(nextMessages.some(m => m.content.includes('Build a v0.9 form'))).toBe(false);
       expect(nextMessages.some(m => m.content.includes('Use v0.9 button style'))).toBe(false);
       expect(nextMessages.some(m => m.content === 'Build a login form')).toBe(true);
+    });
+
+    it('restores submitted comments when the user cancels an active stream without overwriting newer live comments', async () => {
+      const componentComments = TestBed.inject(ComponentComments);
+      const firstComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Make primary',
+      };
+      const secondComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_label',
+        componentType: 'Text',
+        text: 'Rename to Reserve',
+      };
+      const newerLiveComment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Use secondary instead',
+      };
+      componentComments.setComment(newerLiveComment);
+
+      const cancellable = createStreamAwaitingCancel();
+      llmClientMock.chatStream.mockResolvedValueOnce(cancellable.response);
+      const submission = service.submitPrompt('Apply feedback', [], {
+        componentComments: [firstComment, secondComment],
+      });
+      await cancellable.started;
+      service.cancelActiveStream();
+      await submission;
+
+      expect(componentComments.comments()).toEqual([newerLiveComment, secondComment]);
+    });
+
+    it('restores submitted comments when a renderer change cancels an active stream on an edited draft', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(true);
+      const componentComments = TestBed.inject(ComponentComments);
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Keep on edited draft',
+      };
+
+      const cancellable = createStreamAwaitingCancel();
+      llmClientMock.chatStream.mockResolvedValueOnce(cancellable.response);
+      const submission = service.submitPrompt('Update button', [], {
+        componentComments: [comment],
+      });
+      await cancellable.started;
+      await changeRenderer();
+      await submission;
+
+      expect(componentComments.comments()).toEqual([comment]);
+    });
+
+    it('does not restore submitted comments when startNewSession resets the session mid-stream', async () => {
+      const componentComments = TestBed.inject(ComponentComments);
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Should not leak into new session',
+      };
+
+      const cancellable = createStreamAwaitingCancel();
+      llmClientMock.chatStream.mockResolvedValueOnce(cancellable.response);
+      const submission = service.submitPrompt('Reset me', [], {
+        componentComments: [comment],
+      });
+      await cancellable.started;
+      service.startNewSession();
+      await submission;
+
+      expect(componentComments.comments()).toEqual([]);
+    });
+
+    it('does not restore submitted comments when an unedited renderer change resets the session mid-stream', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(false);
+      const componentComments = TestBed.inject(ComponentComments);
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Should not leak into new renderer sample',
+      };
+
+      const cancellable = createStreamAwaitingCancel();
+      llmClientMock.chatStream.mockResolvedValueOnce(cancellable.response);
+      const submission = service.submitPrompt('Switch renderer on sample', [], {
+        componentComments: [comment],
+      });
+      await cancellable.started;
+      await changeRenderer();
+      await submission;
+
+      expect(componentComments.comments()).toEqual([]);
+    });
+
+    it('restores submitted comments when a renderer tool switch ends in an unsupported-request refusal', async () => {
+      const v10Catalog: CatalogJson = {
+        $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        protocolVersion: '1.0',
+        components: {Text: {type: 'object'}},
+      };
+      const v09Catalog: CatalogJson = {
+        catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+        protocolVersion: '0.9',
+        components: {Text: {type: 'object'}},
+      };
+      activeCatalogSignal.set(v10Catalog);
+      activeCatalogsSignal.set([v10Catalog, v09Catalog]);
+      activeProtocolVersionSignal.set('v1.0');
+      rendererSelection.selectRenderer.mockImplementation(async () => {
+        activeCatalogSignal.set(v10Catalog);
+        activeCatalogsSignal.set([v10Catalog]);
+        activeProtocolVersionSignal.set('v1.0');
+        configProviderMock.rendererUrl.set('samples/react-slack-catalog/');
+      });
+      llmClientMock.chatStream.mockResolvedValueOnce(toolStream());
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Preserve across tool refusal',
+      };
+
+      await service.submitPrompt('Make a v0.9 card on the target renderer', [], {
+        componentComments: [comment],
+      });
+
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([comment]);
+    });
+
+    it('restores submitted comments when the model response fails JSON parsing', async () => {
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Keep after malformed JSON',
+      };
+      const malformedResponse = '{"version": "v';
+      llmClientMock.chatStream.mockResolvedValueOnce({
+        contentStream: createMockStream([malformedResponse]),
+        complete: Promise.resolve(malformedResponse),
+      });
+
+      await service.submitPrompt('Fix button', [], {
+        componentComments: [comment],
+      });
+
+      expect(chatStateMock.chatHistory().at(-1)?.parseError?.success).toBe(false);
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([comment]);
     });
   });
 });

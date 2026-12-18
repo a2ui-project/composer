@@ -224,6 +224,49 @@ describe('ComponentComments', () => {
     expect(service.count()).toBe(0);
   });
 
+  it('restores comments without overwriting live comments, skips blanks, and deduplicates keys', () => {
+    service.setComment({
+      surfaceId: 's',
+      componentId: 'btn',
+      componentType: 'Button',
+      text: 'Newer live edit',
+    });
+    const generationBefore = service.resetGeneration();
+
+    service.restoreComments([
+      {surfaceId: 's', componentId: 'btn', componentType: 'Button', text: 'Older submitted note'},
+      {surfaceId: 's', componentId: 'title', componentType: 'Text', text: '  Restored heading  '},
+      {surfaceId: 's', componentId: 'title', componentType: 'Text', text: 'Duplicate target'},
+      {surfaceId: 's', componentId: 'blank', componentType: 'Text', text: '   '},
+      {surfaceId: 's2', componentId: 'btn', componentType: 'Button', text: 'Other surface note'},
+    ]);
+
+    expect(service.comments()).toEqual([
+      {surfaceId: 's', componentId: 'btn', componentType: 'Button', text: 'Newer live edit'},
+      {surfaceId: 's', componentId: 'title', componentType: 'Text', text: 'Restored heading'},
+      {surfaceId: 's2', componentId: 'btn', componentType: 'Button', text: 'Other surface note'},
+    ]);
+    expect(service.resetGeneration()).toBe(generationBefore);
+  });
+
+  it('leaves the comments array reference unchanged when restoreComments adds nothing', () => {
+    service.setComment({
+      surfaceId: 's',
+      componentId: 'btn',
+      componentType: 'Button',
+      text: 'Existing note',
+    });
+    const before = service.comments();
+
+    service.restoreComments([]);
+    service.restoreComments([
+      {surfaceId: 's', componentId: 'btn', componentType: 'Button', text: 'Ignored'},
+      {surfaceId: 's', componentId: 'empty', componentType: 'Text', text: '   '},
+    ]);
+
+    expect(service.comments()).toBe(before);
+  });
+
   it('clears all pending comments when sessionResetNonce increments', () => {
     service.setComment({
       surfaceId: 's',

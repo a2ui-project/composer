@@ -527,6 +527,7 @@ export class ChatCoordinator {
           isRefusal: true,
         },
       ]);
+      this.componentComments.restoreComments(comments);
       return;
     }
 
@@ -753,6 +754,7 @@ export class ChatCoordinator {
     await this.processRawLlmPayload(response.text, run.promptId, {
       protocolVersion: run.protocolVersion,
       replacesDraft: run.replacesDraft,
+      componentComments: run.componentComments,
     });
   }
 
@@ -778,6 +780,7 @@ export class ChatCoordinator {
         isCancelled: true,
         promptId: run.promptId,
       });
+      this.componentComments.restoreComments(run.componentComments);
     } else {
       this.handleConnectivityError(
         err,
@@ -876,6 +879,7 @@ export class ChatCoordinator {
         promptId: run.promptId,
         isRefusal: true,
       });
+      this.componentComments.restoreComments(run.componentComments);
       this.finalizeStream(PipelineStatus.IDLE);
       return null;
     }
@@ -921,7 +925,11 @@ export class ChatCoordinator {
   private async processRawLlmPayload(
     rawText: string,
     promptId: string | undefined,
-    options: {protocolVersion: A2uiProtocolVersion; replacesDraft?: boolean},
+    options: {
+      protocolVersion: A2uiProtocolVersion;
+      replacesDraft?: boolean;
+      componentComments?: readonly ComponentComment[];
+    },
   ): Promise<void> {
     if (promptId && this.activePromptId !== promptId) return;
     const {protocolVersion} = options;
@@ -953,6 +961,7 @@ export class ChatCoordinator {
         });
 
         this.updateTargetModelMessage(promptId, {parseError: parseResult});
+        this.componentComments.restoreComments(options.componentComments ?? []);
         this.finalizeStream(PipelineStatus.IDLE);
         return;
       }
@@ -1204,5 +1213,9 @@ export class ChatCoordinator {
       updated.push(errorBubble);
       return updated;
     });
+    // Retryable errors keep comments on the error bubble for the Retry button.
+    if (!parsed.isRetryable) {
+      this.componentComments.restoreComments(componentComments);
+    }
   }
 }
