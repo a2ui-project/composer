@@ -270,6 +270,13 @@ export class ComponentTreeHarness extends ComponentHarness {
     return (await this.getRowHarness(id, occurrence)).getEditCommentAriaLabel();
   }
 
+  /**
+   * Returns the Material icon ligature rendered inside the edit comment button for the matching `#id` row.
+   */
+  async getEditCommentIconForRow(id: string, occurrence = 0): Promise<string> {
+    return (await this.getRowHarness(id, occurrence)).getEditCommentIcon();
+  }
+
   private async getRowHarness(id: string, occurrence: number): Promise<ComponentTreeRowHarness> {
     const index = await this.findRowIndex(id, occurrence);
     const rows = await this.getRowHarnesses();
@@ -314,11 +321,11 @@ class ComponentTreeRowHarness extends ComponentHarness {
   private readonly getIdElement = this.locatorFor('.id');
   private readonly getBadgeElements = this.locatorForAll('.badge');
   private readonly getToggleElement = this.locatorForOptional('.toggle');
-  private readonly getCommentIndicatorElement = this.locatorForOptional('.comment-indicator');
   private readonly getGridcellElements = this.locatorForAll('[role="gridcell"]');
   private readonly getEditCommentButton = this.locatorFor(
     MatButtonHarness.with({selector: '.edit-comment-button'}),
   );
+  private readonly getEditCommentIconElement = this.locatorFor('.edit-comment-button mat-icon');
 
   async getSummary(): Promise<ComponentTreeRowSummary> {
     const host = await this.host();
@@ -327,7 +334,6 @@ class ComponentTreeRowHarness extends ComponentHarness {
     const idElement = await this.getIdElement();
     const badgeElements = await this.getBadgeElements();
     const toggleElement = await this.getToggleElement();
-    const commentIndicatorElement = await this.getCommentIndicatorElement();
     const gridcellElements = await this.getGridcellElements();
 
     const expandedAttribute = await host.getAttribute('aria-expanded');
@@ -350,7 +356,7 @@ class ComponentTreeRowHarness extends ComponentHarness {
         ? await toggleElement.matchesSelector('button, [role="button"], a[href]')
         : false,
       toggleAriaHidden: toggleElement ? await toggleElement.getAttribute('aria-hidden') : null,
-      hasComment: commentIndicatorElement !== null,
+      hasComment: await host.hasClass('has-comment'),
       role: await host.getAttribute('role'),
       gridcellCount: gridcellElements.length,
     };
@@ -437,5 +443,9 @@ class ComponentTreeRowHarness extends ComponentHarness {
   async getEditCommentAriaLabel(): Promise<string | null> {
     const buttonHost = await this.getEditCommentButtonHost();
     return buttonHost.getAttribute('aria-label');
+  }
+
+  async getEditCommentIcon(): Promise<string> {
+    return (await (await this.getEditCommentIconElement()).text()).trim();
   }
 }

@@ -127,11 +127,6 @@
       @if (node.status === 'cycle') {
         <span class="badge error">cycle</span>
       }
-      @if (hasComment) {
-        <span class="comment-indicator" role="img" aria-label="Has pending comment">
-          <mat-icon class="comment-indicator-icon" aria-hidden="true">comment</mat-icon>
-        </span>
-      }
     </span>
     <span class="tree-action-cell" role="gridcell">
       <button
@@ -152,7 +147,7 @@
         (keydown.arrowLeft)="$event.preventDefault(); $event.stopPropagation(); row.focus()"
         (keydown.arrowRight)="$event.preventDefault(); $event.stopPropagation()"
       >
-        <mat-icon aria-hidden="true">edit</mat-icon>
+        <mat-icon aria-hidden="true">{{ hasComment ? 'comment' : 'edit' }}</mat-icon>
       </button>
     </span>
   </div>

@@ -73,6 +73,7 @@ code {
   cursor: pointer;
   white-space: nowrap;
 
+  &.has-comment .tree-action-cell,
   &:focus-visible .tree-action-cell,
   &:has(:focus-visible) .tree-action-cell {
     background: var(--mat-sys-surface);
@@ -99,6 +100,7 @@ code {
     background: var(--mat-sys-secondary-container);
     color: var(--mat-sys-on-secondary-container);
 
+    &.has-comment .tree-action-cell,
     &:hover .tree-action-cell,
     &:focus-visible .tree-action-cell,
     &:has(:focus-visible) .tree-action-cell {
@@ -107,7 +109,6 @@ code {
 
     .via,
     .id,
-    .comment-indicator,
     .edit-comment-button {
       color: var(--mat-sys-on-secondary-container);
     }
@@ -185,19 +186,6 @@ code {
   }
 }
 
-.comment-indicator {
-  display: inline-flex;
-  align-items: center;
-  margin-inline-start: 2px;
-  color: var(--mat-sys-primary);
-}
-
-.comment-indicator-icon {
-  font-size: 14px;
-  width: 14px;
-  height: 14px;
-}
-
 .edit-comment-button {
   --mat-icon-button-state-layer-size: 24px;
   --mat-icon-button-touch-target-size: 24px;
@@ -212,6 +200,7 @@ code {
   opacity: 0;
   transition: opacity 0.15s ease-in-out;
 
+  .tree-row.has-comment &,
   .tree-row:hover &,
   .tree-row:focus-visible &,
   &:focus-visible {

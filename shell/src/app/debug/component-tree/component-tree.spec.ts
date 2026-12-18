@@ -1389,6 +1389,8 @@ describe('ComponentTree', () => {
         },
       ]);
       expect(await harness.getEditCommentAriaLabelForRow('#open')).toBe('Edit comment on #open');
+      expect(await harness.getEditCommentIconForRow('#open')).toBe('comment');
+      expect(await harness.getEditCommentIconForRow('#root')).toBe('edit');
       expect(
         (await harness.getRows()).map(row => ({id: row.id, hasComment: row.hasComment})),
       ).toEqual([
@@ -1503,6 +1505,7 @@ describe('ComponentTree', () => {
 
       expect(componentComments.count()).toBe(0);
       expect((await harness.getRows()).find(row => row.id === '#open')?.hasComment).toBe(false);
+      expect(await harness.getEditCommentIconForRow('#open')).toBe('edit');
     });
 
     it('shares one comment across occurrences of a shared component', async () => {

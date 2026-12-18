@@ -279,7 +279,8 @@ test.describe('Component Tree Panel', () => {
       await commentDialog.getByRole('button', {name: 'Add comment', exact: true}).click();
       await expect(commentDialog).toBeHidden();
 
-      await expect(bookButtonRow.locator('.comment-indicator')).toBeVisible();
+      await expect(editCommentButton).toHaveCSS('opacity', '1');
+      await expect(editCommentButton.locator('mat-icon')).toHaveText('comment');
       await expect(pendingBar).toBeVisible();
       await expect(pendingBar.getByRole('button', {name: '1 comment to send'})).toBeVisible();
       await expect(pendingCommentButton).toContainText(
@@ -316,7 +317,8 @@ test.describe('Component Tree Panel', () => {
       await commentDialog.getByRole('button', {name: 'Remove', exact: true}).click();
       await expect(commentDialog).toBeHidden();
       await expect(pendingBar).toBeHidden();
-      await expect(bookButtonRow.locator('.comment-indicator')).toHaveCount(0);
+      await expect(addCommentButton.locator('mat-icon')).toHaveText('edit');
+      await expect(addCommentButton).toHaveCSS('opacity', '0');
       await expect(chatPanel.getByRole('button', {name: 'Send prompt'})).toBeDisabled();
     });
 
@@ -375,13 +377,17 @@ test.describe('Component Tree Panel', () => {
     await setGeminiScenarios(page, [{chunks: splitTextIntoGeminiChunks(updatedSurface)}]);
 
     const bookButtonRow = page.getByRole('row', {name: /#book_button\b/});
+    const addCommentButton = page.getByRole('button', {
+      name: 'Add comment on #book_button',
+      exact: true,
+    });
     const commentDialog = page.locator('a2ui-composer-component-comment-dialog');
     const chatPanel = page.locator('a2ui-composer-chat-panel');
     const pendingBar = chatPanel.getByRole('region', {name: 'Pending component comments'});
 
     await page.getByRole('tab', {name: 'Component Tree'}).click();
     await bookButtonRow.hover();
-    await page.getByRole('button', {name: 'Add comment on #book_button', exact: true}).click();
+    await addCommentButton.click();
     await expect(commentDialog).toBeVisible();
     await commentDialog
       .getByRole('textbox', {name: 'Comment for #book_button', exact: true})
@@ -393,7 +399,8 @@ test.describe('Component Tree Panel', () => {
     await chatPanel.getByRole('button', {name: 'Send prompt'}).click();
 
     await expect(pendingBar).toBeHidden();
-    await expect(bookButtonRow.locator('.comment-indicator')).toHaveCount(0);
+    await expect(addCommentButton.locator('mat-icon')).toHaveText('edit');
+    await expect(addCommentButton).toHaveCSS('opacity', '0');
     const bubbleCommentCard = chatPanel.locator('.bubble-comment-card');
     await expect(bubbleCommentCard).toBeVisible();
     await expect(bubbleCommentCard).toContainText('Button #book_button');
