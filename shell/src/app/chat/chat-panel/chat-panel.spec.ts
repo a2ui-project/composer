@@ -47,6 +47,7 @@ import {FileIngestionService} from '../file-ingestion/file-ingestion.service';
 
 class MockStateSync {
   readonly sessionResetNonce = signal(0);
+  readonly externalDraftNonce = signal(0);
 }
 
 class MockChatState {

@@ -290,7 +290,8 @@ export function formatComponentCommentsPrompt({
 /**
  * Shared reactive store for pending component-level comments queued to be sent
  * with the next Gemini chat turn. Enforces at most one editable comment per
- * `(surfaceId, componentId)` and automatically resets on new sessions.
+ * `(surfaceId, componentId)` and automatically resets on new sessions or
+ * external draft injections.
  */
 @Injectable({
   providedIn: 'root',
@@ -300,8 +301,12 @@ export class ComponentComments {
 
   private readonly _clearCount = signal(0);
 
-  private readonly _comments = linkedSignal<number, readonly ComponentComment[]>({
-    source: this.stateSync.sessionResetNonce,
+  private readonly draftBoundaryKey = computed(
+    () => `${this.stateSync.sessionResetNonce()}:${this.stateSync.externalDraftNonce()}`,
+  );
+
+  private readonly _comments = linkedSignal<string, readonly ComponentComment[]>({
+    source: this.draftBoundaryKey,
     computation: () => [],
   });
 
@@ -309,11 +314,9 @@ export class ComponentComments {
 
   /**
    * Monotonically changing token that updates whenever pending comments are
-   * wiped via a session reset or explicit `clearComments()`.
+   * wiped via a session reset, external draft injection, or explicit `clearComments()`.
    */
-  readonly resetGeneration = computed(
-    () => `${this.stateSync.sessionResetNonce()}:${this._clearCount()}`,
-  );
+  readonly resetGeneration = computed(() => `${this.draftBoundaryKey()}:${this._clearCount()}`);
 
   /** Ordered list of pending component comments queued for the next message. */
   readonly comments = this._comments.asReadonly();
@@ -389,9 +392,14 @@ export class ComponentComments {
   /**
    * Re-queues previously submitted comments without overwriting any newer
    * comment already authored for the same `(surfaceId, componentId)`.
+   * When `expectedResetGeneration` is provided, skips restoration if the store
+   * has since crossed a session reset, external draft injection, or clear.
    */
-  restoreComments(comments: readonly ComponentComment[]): void {
-    if (comments.length === 0) {
+  restoreComments(comments: readonly ComponentComment[], expectedResetGeneration?: string): void {
+    if (
+      comments.length === 0 ||
+      (expectedResetGeneration !== undefined && this.resetGeneration() !== expectedResetGeneration)
+    ) {
       return;
     }
     const seenKeys = new Set(this.commentsByKey().keys());

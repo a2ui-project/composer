@@ -111,6 +111,7 @@ describe('ComponentTree', () => {
           useValue: {
             activeDraft,
             sessionResetNonce,
+            externalDraftNonce: signal(0),
             updateDraft: updateDraftSpy,
           },
         },

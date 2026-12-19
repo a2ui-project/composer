@@ -100,6 +100,12 @@ interface PromptRun {
   readonly prompt: string;
   readonly attachments: Attachment[];
   readonly componentComments: readonly ComponentComment[];
+  /**
+   * `ComponentComments.resetGeneration()` at submission time so async failures
+   * do not resurrect comments after a session reset, external draft injection,
+   * or explicit clear.
+   */
+  readonly commentResetGeneration: string;
   /** Identifies the prompt in telemetry and in the conversation. */
   readonly promptId: string;
   /**
@@ -563,6 +569,7 @@ export class ChatCoordinator {
   ): PromptRun {
     this.activePromptId = promptId;
     const requestId = ++this.activeRequestId;
+    const commentResetGeneration = this.componentComments.resetGeneration();
     const rendererUrl = this.configProvider.rendererUrl();
     const catalogId = this.getActiveCatalogId();
 
@@ -622,6 +629,7 @@ export class ChatCoordinator {
       prompt,
       attachments,
       componentComments,
+      commentResetGeneration,
       promptId,
       requestId,
       toolSignal: toolAbortController.signal,
@@ -755,6 +763,7 @@ export class ChatCoordinator {
       protocolVersion: run.protocolVersion,
       replacesDraft: run.replacesDraft,
       componentComments: run.componentComments,
+      commentResetGeneration: run.commentResetGeneration,
     });
   }
 
@@ -780,7 +789,7 @@ export class ChatCoordinator {
         isCancelled: true,
         promptId: run.promptId,
       });
-      this.componentComments.restoreComments(run.componentComments);
+      this.componentComments.restoreComments(run.componentComments, run.commentResetGeneration);
     } else {
       this.handleConnectivityError(
         err,
@@ -788,6 +797,7 @@ export class ChatCoordinator {
         run.attachments,
         run.promptId,
         run.componentComments,
+        run.commentResetGeneration,
       );
     }
   }
@@ -879,7 +889,7 @@ export class ChatCoordinator {
         promptId: run.promptId,
         isRefusal: true,
       });
-      this.componentComments.restoreComments(run.componentComments);
+      this.componentComments.restoreComments(run.componentComments, run.commentResetGeneration);
       this.finalizeStream(PipelineStatus.IDLE);
       return null;
     }
@@ -929,6 +939,7 @@ export class ChatCoordinator {
       protocolVersion: A2uiProtocolVersion;
       replacesDraft?: boolean;
       componentComments?: readonly ComponentComment[];
+      commentResetGeneration?: string;
     },
   ): Promise<void> {
     if (promptId && this.activePromptId !== promptId) return;
@@ -961,7 +972,10 @@ export class ChatCoordinator {
         });
 
         this.updateTargetModelMessage(promptId, {parseError: parseResult});
-        this.componentComments.restoreComments(options.componentComments ?? []);
+        this.componentComments.restoreComments(
+          options.componentComments ?? [],
+          options.commentResetGeneration,
+        );
         this.finalizeStream(PipelineStatus.IDLE);
         return;
       }
@@ -1149,6 +1163,7 @@ export class ChatCoordinator {
     attachments: Attachment[] = [],
     promptId?: string,
     componentComments: readonly ComponentComment[] = [],
+    commentResetGeneration?: string,
   ): void {
     const rawError = err instanceof Error ? err.message : String(err);
     const lowerMsg = rawError.toLowerCase();
@@ -1215,7 +1230,7 @@ export class ChatCoordinator {
     });
     // Retryable errors keep comments on the error bubble for the Retry button.
     if (!parsed.isRetryable) {
-      this.componentComments.restoreComments(componentComments);
+      this.componentComments.restoreComments(componentComments, commentResetGeneration);
     }
   }
 }

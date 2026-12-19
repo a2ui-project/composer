@@ -54,11 +54,16 @@ function draftWithComponents(
 describe('ComponentComments', () => {
   let service: ComponentComments;
   let sessionResetNonce: WritableSignal<number>;
+  let externalDraftNonce: WritableSignal<number>;
 
   beforeEach(() => {
     sessionResetNonce = signal(0);
+    externalDraftNonce = signal(0);
     TestBed.configureTestingModule({
-      providers: [ComponentComments, {provide: StateSync, useValue: {sessionResetNonce}}],
+      providers: [
+        ComponentComments,
+        {provide: StateSync, useValue: {sessionResetNonce, externalDraftNonce}},
+      ],
     });
     service = TestBed.inject(ComponentComments);
   });
@@ -267,6 +272,23 @@ describe('ComponentComments', () => {
     expect(service.comments()).toBe(before);
   });
 
+  it('skips restoreComments when expectedResetGeneration no longer matches', () => {
+    const generationBefore = service.resetGeneration();
+    const comment: ComponentComment = {
+      surfaceId: 's',
+      componentId: 'btn',
+      componentType: 'Button',
+      text: 'Prior draft note',
+    };
+
+    externalDraftNonce.update(n => n + 1);
+    service.restoreComments([comment], generationBefore);
+    expect(service.comments()).toEqual([]);
+
+    service.restoreComments([comment], service.resetGeneration());
+    expect(service.comments()).toEqual([comment]);
+  });
+
   it('clears all pending comments when sessionResetNonce increments', () => {
     service.setComment({
       surfaceId: 's',
@@ -281,16 +303,33 @@ describe('ComponentComments', () => {
     expect(service.count()).toBe(0);
   });
 
-  it('advances resetGeneration on both clearComments and sessionResetNonce increments', () => {
+  it('clears all pending comments when externalDraftNonce increments', () => {
+    service.setComment({
+      surfaceId: 's',
+      componentId: 'title',
+      componentType: 'Text',
+      text: 'Center align',
+    });
+
+    externalDraftNonce.update(n => n + 1);
+
+    expect(service.comments()).toEqual([]);
+    expect(service.count()).toBe(0);
+  });
+
+  it('advances resetGeneration on clearComments, sessionResetNonce, and externalDraftNonce increments', () => {
     const initialGeneration = service.resetGeneration();
 
     service.clearComments();
     const afterClear = service.resetGeneration();
     sessionResetNonce.update(n => n + 1);
     const afterSessionReset = service.resetGeneration();
+    externalDraftNonce.update(n => n + 1);
+    const afterExternalDraft = service.resetGeneration();
 
     expect(afterClear).not.toBe(initialGeneration);
     expect(afterSessionReset).not.toBe(afterClear);
+    expect(afterExternalDraft).not.toBe(afterSessionReset);
   });
 
   it('emits selection requests on selectionRequests$ including repeated requests for the same component', () => {

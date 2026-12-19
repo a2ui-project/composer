@@ -85,6 +85,13 @@ export class StateSync {
    */
   readonly sessionResetNonce = signal(0);
 
+  private readonly _externalDraftNonce = signal(0);
+  /**
+   * Monotonically increasing counter incremented whenever an external draft is
+   * injected (for example from a shared-design deep link).
+   */
+  readonly externalDraftNonce = this._externalDraftNonce.asReadonly();
+
   private readonly userDraftInput$ = new Subject<string>();
   private readonly cancelPendingDraftSync$ = new Subject<void>();
 
@@ -169,6 +176,7 @@ export class StateSync {
   injectExternalDraft(value: string): void {
     this.isDraftEdited = true;
     this._activeDraft.set(value);
+    this._externalDraftNonce.update(n => n + 1);
     this.userDraftInput$.next(value);
   }
 

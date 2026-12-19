@@ -111,6 +111,7 @@ class MockStateSync {
   readonly activeDraftSignal = signal<string>('Initial draft text');
   readonly activeDraft = this.activeDraftSignal.asReadonly();
   readonly sessionResetNonce = signal(0);
+  readonly externalDraftNonce = signal(0);
   syncActiveDraftToHistory = vi.fn();
   commitLayoutFromLlm = vi.fn((val: string) => {
     this.activeDraftSignal.set(val);
@@ -3514,6 +3515,63 @@ I'll output bad JSON.
 
       expect(chatStateMock.chatHistory().at(-1)?.parseError?.success).toBe(false);
       expect(TestBed.inject(ComponentComments).comments()).toEqual([comment]);
+    });
+
+    it('does not restore submitted comments when externalDraftNonce increments mid-stream before cancellation', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(true);
+      const componentComments = TestBed.inject(ComponentComments);
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Prior draft comment',
+      };
+
+      const cancellable = createStreamAwaitingCancel();
+      llmClientMock.chatStream.mockResolvedValueOnce(cancellable.response);
+      const submission = service.submitPrompt('Update button', [], {
+        componentComments: [comment],
+      });
+      await cancellable.started;
+      stateSyncMock.externalDraftNonce.update(n => n + 1);
+      await changeRenderer();
+      await submission;
+
+      expect(componentComments.comments()).toEqual([]);
+    });
+
+    it('does not restore submitted comments when externalDraftNonce increments mid-stream before a non-retryable error', async () => {
+      const componentComments = TestBed.inject(ComponentComments);
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Prior draft comment',
+      };
+      vi.spyOn(TestBed.inject(ChatErrorFormatterService), 'parseError').mockReturnValueOnce({
+        errorTitle: 'Fatal Failure',
+        errorMessage: 'Request cannot be retried.',
+        errorTip: '',
+        isRetryable: false,
+        showDetails: false,
+        isConnectivityFailure: false,
+      });
+
+      let rejectStream!: (err: Error) => void;
+      llmClientMock.chatStream.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectStream = reject;
+          }),
+      );
+      const submission = service.submitPrompt('Update button', [], {
+        componentComments: [comment],
+      });
+      stateSyncMock.externalDraftNonce.update(n => n + 1);
+      rejectStream(new Error('Fatal error'));
+      await submission;
+
+      expect(componentComments.comments()).toEqual([]);
     });
   });
 });

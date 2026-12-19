@@ -108,6 +108,7 @@ class MockStateSync {
   );
   readonly activeDraft = this.activeDraftSignal.asReadonly();
   readonly sessionResetNonce = signal(0);
+  readonly externalDraftNonce = signal(0);
   updateDraft = vi.fn((val: string) => {
     this.activeDraftSignal.set(val);
   });

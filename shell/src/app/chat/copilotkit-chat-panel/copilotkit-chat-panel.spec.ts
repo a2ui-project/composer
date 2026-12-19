@@ -51,6 +51,7 @@ import {ComponentComment, ComponentComments} from '../component-comments/compone
 
 class MockStateSync {
   readonly sessionResetNonce = signal(0);
+  readonly externalDraftNonce = signal(0);
 }
 
 class MockChatState {
