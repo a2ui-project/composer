@@ -15,6 +15,7 @@
  */
 
 import {FailureParseResult} from '../a2ui-payload-parser/a2ui-payload-parser';
+import {ComponentComment} from '../component-comments/component-comments';
 
 /**
  * Defines the semantic roles for conversational message segments.
@@ -96,6 +97,15 @@ export declare interface LlmMessage {
 
   /** The total count of recognized A2UI components contained in this message, or null/undefined if uncounted. */
   readonly componentCount?: number | null;
+
+  /** Component comments attached to this user turn (or retryable error turn). */
+  readonly componentComments?: readonly ComponentComment[];
+
+  /**
+   * Expanded prompt content sent to the LLM when structured context (such as
+   * component comments) augments the user's visible message text.
+   */
+  readonly llmContent?: string;
 }
 
 /**

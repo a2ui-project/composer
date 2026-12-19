@@ -19,6 +19,7 @@ import {takeUntilDestroyed, toObservable} from '@angular/core/rxjs-interop';
 import type {A2uiProtocolVersion} from 'a2ui-bridge';
 import {skip} from 'rxjs/operators';
 import {
+  existingUiVersion,
   formatUnsupportedGenerationMessage,
   selectGenerationVersion,
 } from '../generation-protocol/generation-protocol-selector';
@@ -32,6 +33,11 @@ import {PromptTurnType, UsageTrackingService} from '../../usage-tracking/usage-t
 import {formatJson, tryParseJsonArray} from '../../utils/json';
 import {isImageAttachment as isA2aImageAttachment} from '../a2a/a2a-attachments';
 import {ChatState, LlmLogType} from '../chat-state/chat-state';
+import {
+  ComponentComment,
+  ComponentComments,
+  formatComponentCommentsPrompt,
+} from '../component-comments/component-comments';
 import {
   Attachment,
   CANCEL_ERROR_NAME,
@@ -80,11 +86,26 @@ const MAX_MODEL_REQUESTS_PER_PROMPT = 2;
 /** Shown in place of a response cancelled because the renderer changed. */
 const RENDERER_CHANGED_NOTE = '*This response was stopped because the renderer changed.*';
 
+/** Optional metadata and targeted comments attached to a submitted prompt. */
+export interface SubmitPromptOptions {
+  readonly promptId?: string;
+  readonly promptTurnIndex?: number;
+  readonly retryOfPromptId?: string;
+  readonly componentComments?: readonly ComponentComment[];
+}
+
 /** A prompt in progress, from when it's submitted until its response ends. */
 interface PromptRun {
   /** The prompt the user sent, trimmed. */
   readonly prompt: string;
   readonly attachments: Attachment[];
+  readonly componentComments: readonly ComponentComment[];
+  /**
+   * `ComponentComments.resetGeneration()` at submission time so async failures
+   * do not resurrect comments after a session reset, external draft injection,
+   * or explicit clear.
+   */
+  readonly commentResetGeneration: string;
   /** Identifies the prompt in telemetry and in the conversation. */
   readonly promptId: string;
   /**
@@ -132,6 +153,7 @@ export class ChatCoordinator {
   private readonly configProvider = inject(AppConfigProvider);
   private readonly stateSync = inject(StateSync);
   private readonly chatState = inject(ChatState);
+  private readonly componentComments = inject(ComponentComments);
   private readonly llmClient = inject(LlmClient);
   private readonly rendererTool = inject(RendererTool);
   private readonly rendererSelection = inject(RendererSelection);
@@ -249,6 +271,7 @@ export class ChatCoordinator {
     this.activeStreamResponse = undefined;
     this.cancelReason = null;
     this.chatState.setChatHistory([]);
+    this.componentComments.clearComments();
     this.finalizeStream(PipelineStatus.IDLE);
     this.chatState.clearRawLlmHistory();
   }
@@ -387,7 +410,9 @@ export class ChatCoordinator {
         role: MessageRole.SYSTEM,
         content: systemContent,
       },
-      ...this.conversationalMessages(),
+      ...this.conversationalMessages().map(message =>
+        message.llmContent !== undefined ? {...message, content: message.llmContent} : message,
+      ),
     ];
   }
 
@@ -469,14 +494,17 @@ export class ChatCoordinator {
   async submitPrompt(
     prompt: string,
     attachments: Attachment[] = [],
-    options?: {promptId?: string; promptTurnIndex?: number; retryOfPromptId?: string},
+    options?: SubmitPromptOptions,
   ): Promise<void> {
     if (this.chatState.isProgrammaticStreamActive()) {
       this.logger.warn('Blocked submitPrompt: programmatic stream is active.');
       return;
     }
     const trimmed = prompt.trim();
-    if (!trimmed && attachments.length === 0) return;
+    const comments = (options?.componentComments ?? [])
+      .map(comment => ({...comment, text: comment.text.trim()}))
+      .filter(comment => comment.text.length > 0);
+    if (!trimmed && attachments.length === 0 && comments.length === 0) return;
 
     // Include the latest canvas even before the debounced editor/history sync fires.
     this.stateSync.syncActiveDraftToHistory();
@@ -494,6 +522,7 @@ export class ChatCoordinator {
           role: MessageRole.USER,
           content: trimmed,
           attachments: attachments.length > 0 ? attachments : undefined,
+          ...(comments.length > 0 ? {componentComments: comments} : {}),
           isSnapshot: false,
           promptId: options?.promptId,
         },
@@ -504,6 +533,7 @@ export class ChatCoordinator {
           isRefusal: true,
         },
       ]);
+      this.componentComments.restoreComments(comments);
       return;
     }
 
@@ -514,6 +544,7 @@ export class ChatCoordinator {
       promptId,
       decision.version,
       decision.replacesDraft,
+      comments,
     );
     try {
       await this.requestResponse(run);
@@ -534,9 +565,11 @@ export class ChatCoordinator {
     promptId: string,
     protocolVersion: A2uiProtocolVersion,
     replacesDraft: boolean,
+    componentComments: readonly ComponentComment[] = [],
   ): PromptRun {
     this.activePromptId = promptId;
     const requestId = ++this.activeRequestId;
+    const commentResetGeneration = this.componentComments.resetGeneration();
     const rendererUrl = this.configProvider.rendererUrl();
     const catalogId = this.getActiveCatalogId();
 
@@ -544,12 +577,31 @@ export class ChatCoordinator {
     this.chatState.setProgrammaticStreamActive(true);
     this.chatState.setPipelineStatus(PipelineStatus.RECEIVING_STREAM);
 
+    const activeDraft = this.stateSync.activeDraft();
+    const commentCatalog =
+      componentComments.length > 0
+        ? (this.resolveVersionCatalogs(existingUiVersion(activeDraft) ?? protocolVersion).merged ??
+          this.mergedActiveCatalog() ??
+          this.catalogManagement.activeCatalog())
+        : null;
+    const llmContent =
+      componentComments.length > 0
+        ? formatComponentCommentsPrompt({
+            prompt,
+            comments: componentComments,
+            draft: activeDraft,
+            catalog: commentCatalog,
+          })
+        : undefined;
+
     this.chatState.updateChatHistory(h => [
       ...h,
       {
         role: MessageRole.USER,
         content: prompt,
+        ...(llmContent !== undefined ? {llmContent} : {}),
         attachments: attachments.length > 0 ? attachments : undefined,
+        ...(componentComments.length > 0 ? {componentComments} : {}),
         isSnapshot: false,
         promptId,
       },
@@ -576,6 +628,8 @@ export class ChatCoordinator {
     return {
       prompt,
       attachments,
+      componentComments,
+      commentResetGeneration,
       promptId,
       requestId,
       toolSignal: toolAbortController.signal,
@@ -708,6 +762,8 @@ export class ChatCoordinator {
     await this.processRawLlmPayload(response.text, run.promptId, {
       protocolVersion: run.protocolVersion,
       replacesDraft: run.replacesDraft,
+      componentComments: run.componentComments,
+      commentResetGeneration: run.commentResetGeneration,
     });
   }
 
@@ -733,8 +789,16 @@ export class ChatCoordinator {
         isCancelled: true,
         promptId: run.promptId,
       });
+      this.componentComments.restoreComments(run.componentComments, run.commentResetGeneration);
     } else {
-      this.handleConnectivityError(err, run.prompt, run.attachments, run.promptId);
+      this.handleConnectivityError(
+        err,
+        run.prompt,
+        run.attachments,
+        run.promptId,
+        run.componentComments,
+        run.commentResetGeneration,
+      );
     }
   }
 
@@ -825,6 +889,7 @@ export class ChatCoordinator {
         promptId: run.promptId,
         isRefusal: true,
       });
+      this.componentComments.restoreComments(run.componentComments, run.commentResetGeneration);
       this.finalizeStream(PipelineStatus.IDLE);
       return null;
     }
@@ -870,7 +935,12 @@ export class ChatCoordinator {
   private async processRawLlmPayload(
     rawText: string,
     promptId: string | undefined,
-    options: {protocolVersion: A2uiProtocolVersion; replacesDraft?: boolean},
+    options: {
+      protocolVersion: A2uiProtocolVersion;
+      replacesDraft?: boolean;
+      componentComments?: readonly ComponentComment[];
+      commentResetGeneration?: string;
+    },
   ): Promise<void> {
     if (promptId && this.activePromptId !== promptId) return;
     const {protocolVersion} = options;
@@ -902,6 +972,10 @@ export class ChatCoordinator {
         });
 
         this.updateTargetModelMessage(promptId, {parseError: parseResult});
+        this.componentComments.restoreComments(
+          options.componentComments ?? [],
+          options.commentResetGeneration,
+        );
         this.finalizeStream(PipelineStatus.IDLE);
         return;
       }
@@ -917,13 +991,8 @@ export class ChatCoordinator {
     this.chatState.setPipelineStatus(PipelineStatus.VALIDATING);
     try {
       // Step A: Catalog Component Schema Check & Name Typos / catalogId Healing
-      const {primary: versionPrimary, catalogs: versionCatalogs} = selectCatalogsForVersion(
-        this.catalogManagement.protocolSupport(),
-        protocolVersion,
-        this.catalogManagement.activeCatalog(),
-        this.catalogManagement.activeCatalogs(),
-      );
-      const versionMergedCatalog = mergeCatalogs(versionPrimary, versionCatalogs);
+      const {catalogs: versionCatalogs, merged: versionMergedCatalog} =
+        this.resolveVersionCatalogs(protocolVersion);
       const wasHealed = strategy.runCatalogComponentSchemaCheck(
         parsedBlocks,
         versionMergedCatalog ?? undefined,
@@ -981,6 +1050,19 @@ export class ChatCoordinator {
   private getActiveCatalogId(): string {
     const catalog = this.catalogManagement.activeCatalog();
     return (catalog && getCatalogId(catalog)) || '';
+  }
+
+  private resolveVersionCatalogs(protocolVersion: A2uiProtocolVersion) {
+    const {primary, catalogs} = selectCatalogsForVersion(
+      this.catalogManagement.protocolSupport(),
+      protocolVersion,
+      this.catalogManagement.activeCatalog(),
+      this.catalogManagement.activeCatalogs(),
+    );
+    return {
+      catalogs,
+      merged: mergeCatalogs(primary, catalogs),
+    };
   }
 
   /**
@@ -1080,6 +1162,8 @@ export class ChatCoordinator {
     originalPrompt?: string,
     attachments: Attachment[] = [],
     promptId?: string,
+    componentComments: readonly ComponentComment[] = [],
+    commentResetGeneration?: string,
   ): void {
     const rawError = err instanceof Error ? err.message : String(err);
     const lowerMsg = rawError.toLowerCase();
@@ -1091,7 +1175,11 @@ export class ChatCoordinator {
       this.finalizeStream(PipelineStatus.FAILED);
     }
 
-    const parsed = this.errorPresenter.parseError(lowerMsg, cleanMsg, !!originalPrompt);
+    const parsed = this.errorPresenter.parseError(
+      lowerMsg,
+      cleanMsg,
+      Boolean(originalPrompt || attachments.length > 0 || componentComments.length > 0),
+    );
 
     let exceptionDetails = '';
     if (err instanceof Error) {
@@ -1124,7 +1212,14 @@ export class ChatCoordinator {
         errorDetails: redactedErrorDetails,
         errorTip: redactedErrorTip,
         promptId,
-        ...(parsed.isRetryable ? {isRetryable: true, originalPrompt, attachments} : {}),
+        ...(parsed.isRetryable
+          ? {
+              isRetryable: true,
+              originalPrompt,
+              attachments,
+              ...(componentComments.length > 0 ? {componentComments} : {}),
+            }
+          : {}),
       };
       if (targetIdx >= 0) {
         updated[targetIdx] = errorBubble;
@@ -1133,5 +1228,9 @@ export class ChatCoordinator {
       updated.push(errorBubble);
       return updated;
     });
+    // Retryable errors keep comments on the error bubble for the Retry button.
+    if (!parsed.isRetryable) {
+      this.componentComments.restoreComments(componentComments, commentResetGeneration);
+    }
   }
 }

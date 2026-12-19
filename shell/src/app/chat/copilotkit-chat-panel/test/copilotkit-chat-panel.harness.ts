@@ -19,6 +19,8 @@ import {ComponentHarness} from '@angular/cdk/testing';
 import {MatInputHarness} from '@angular/material/input/testing';
 import {MatButtonHarness} from '@angular/material/button/testing';
 import {MatMenuHarness} from '@angular/material/menu/testing';
+import {BubbleCommentsListHarness} from '../../component-comments/bubble-comments-list/test/bubble-comments-list.harness';
+import {PendingCommentsBarHarness} from '../../component-comments/pending-comments-bar/test/pending-comments-bar.harness';
 
 /**
  * Harness for interacting with the chat drawer view.
@@ -468,6 +470,67 @@ export class CopilotKitChatPanelHarness extends ComponentHarness {
       throw new Error('Parse error details button not found.');
     }
     await btn.click();
+  }
+
+  private readonly getPendingCommentsBar = this.locatorForOptional(PendingCommentsBarHarness);
+  private readonly requirePendingCommentsBar = this.locatorFor(PendingCommentsBarHarness);
+  private readonly getBubbleCommentsLists = this.locatorForAll(BubbleCommentsListHarness);
+
+  async hasPendingCommentsBar(): Promise<boolean> {
+    return (await this.getPendingCommentsBar()) !== null;
+  }
+
+  async getPendingCommentsSummary(): Promise<string | null> {
+    const bar = await this.getPendingCommentsBar();
+    return bar ? bar.getSummary() : null;
+  }
+
+  async togglePendingCommentsExpanded(): Promise<void> {
+    await (await this.requirePendingCommentsBar()).toggleExpanded();
+  }
+
+  async isPendingCommentsExpanded(): Promise<boolean> {
+    const bar = await this.getPendingCommentsBar();
+    return bar ? bar.isExpanded() : false;
+  }
+
+  async getPendingCommentItems(): Promise<Array<{label: string; preview: string}>> {
+    const bar = await this.getPendingCommentsBar();
+    return bar ? bar.getItems() : [];
+  }
+
+  async clickPendingCommentAt(index: number): Promise<void> {
+    await (await this.requirePendingCommentsBar()).clickItemAt(index);
+  }
+
+  async clickRemovePendingCommentAt(index: number): Promise<void> {
+    await (await this.requirePendingCommentsBar()).clickRemoveAt(index);
+  }
+
+  async isRemovePendingCommentDisabledAt(index: number): Promise<boolean> {
+    return (await this.requirePendingCommentsBar()).isRemoveDisabledAt(index);
+  }
+
+  async getRemovePendingCommentAriaLabelAt(index: number): Promise<string | null> {
+    return (await this.requirePendingCommentsBar()).getRemoveAriaLabelAt(index);
+  }
+
+  async clickClearPendingComments(): Promise<void> {
+    await (await this.requirePendingCommentsBar()).clickClear();
+  }
+
+  async isClearPendingCommentsDisabled(): Promise<boolean> {
+    return (await this.requirePendingCommentsBar()).isClearDisabled();
+  }
+
+  async getBubbleComments(): Promise<Array<{label: string; text: string}>> {
+    const lists = await this.getBubbleCommentsLists();
+    const perList = await Promise.all(lists.map(list => list.getComments()));
+    return perList.flat();
+  }
+
+  async hasNativeUserMessage(): Promise<boolean> {
+    return (await this.locatorForOptional('copilot-chat-user-message')()) !== null;
   }
 }
 

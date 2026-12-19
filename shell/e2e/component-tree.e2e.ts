@@ -18,7 +18,19 @@ import {type Page} from '@playwright/test';
 import {expect, test} from './fixtures';
 import {previewFrame} from '../src/app/preview/testing/preview-frame-locators';
 import {RENDERER_URLS} from '../src/app/preview/testing/renderer-urls';
-import {getMonacoContent, resetStorageOnce, waitForPreviewTab} from './helpers';
+import {
+  LOCAL_RENDERERS_PAYLOAD,
+  getMonacoContent,
+  resetStorageOnce,
+  waitForPreviewTab,
+} from './helpers';
+import {
+  FAKE_GEMINI_API_KEY,
+  getCapturedGeminiRequests,
+  installGeminiFixture,
+  setGeminiScenarios,
+  splitTextIntoGeminiChunks,
+} from './helpers/gemini-fixture';
 
 async function dockComponentTreeRight(page: Page): Promise<void> {
   const tab = page.getByRole('tab', {name: 'Component Tree'});
@@ -103,7 +115,7 @@ test.describe('Component Tree Panel', () => {
     await expect(previewFrame(page).getByRole('button', {name: 'Search Cars'})).toBeVisible();
 
     await page.getByRole('tab', {name: 'Component Tree'}).click();
-    await page.getByRole('treeitem', {name: /#book_button_text/}).click();
+    await page.getByRole('row', {name: /#book_button_text/}).click();
 
     await expect(page.getByRole('tab', {name: 'Property Editor', selected: true})).toBeVisible();
     const propertyEditor = page.locator('a2ui-composer-property-editor');
@@ -169,7 +181,7 @@ test.describe('Component Tree Panel', () => {
       button.setAttribute('data-a2ui-id', 'book_button');
     });
 
-    const bookButtonRow = page.getByRole('treeitem', {name: /#book_button\b/});
+    const bookButtonRow = page.getByRole('row', {name: /#book_button\b/});
     const overlays = preview.locator('[data-a2ui-inspector-overlay] > div');
 
     await bookButtonRow.hover();
@@ -208,6 +220,213 @@ test.describe('Component Tree Panel', () => {
     await expect(overlays).toHaveCount(1);
     await page.keyboard.press('Escape');
     await expect(overlays).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('adds, edits, and removes a component comment via the dialog and reflects it in Gemini Chat', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.route('**/config.json', route =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...LOCAL_RENDERERS_PAYLOAD,
+          apiKeys: {
+            default: {
+              displayName: 'E2E fake Gemini key',
+              apiKey: FAKE_GEMINI_API_KEY,
+            },
+          },
+        }),
+      }),
+    );
+
+    const bookButtonRow = page.getByRole('row', {name: /#book_button\b/});
+    const commentDialog = page.locator('a2ui-composer-component-comment-dialog');
+    const commentInput = commentDialog.getByRole('textbox', {
+      name: 'Comment for #book_button',
+      exact: true,
+    });
+    const addCommentButton = page.getByRole('button', {
+      name: 'Add comment on #book_button',
+      exact: true,
+    });
+    const editCommentButton = page.getByRole('button', {
+      name: 'Edit comment on #book_button',
+      exact: true,
+    });
+    const chatPanel = page.locator('a2ui-composer-chat-panel');
+    const pendingBar = chatPanel.getByRole('region', {name: 'Pending component comments'});
+    const pendingCommentButton = pendingBar.getByRole('button', {name: /^Button #book_button/});
+
+    await test.step('open Component Tree without opening comment dialog on row selection', async () => {
+      await page.goto(`/?renderer=${RENDERER_URLS.angular}`);
+      await expect(previewFrame(page).getByRole('button', {name: 'Search Cars'})).toBeVisible();
+
+      await page.getByRole('tab', {name: 'Component Tree'}).click();
+      await bookButtonRow.click();
+      await expect(commentDialog).toHaveCount(0);
+    });
+
+    await test.step('add a comment via the dialog and verify pending state in Gemini Chat', async () => {
+      await addCommentButton.click();
+      await expect(commentDialog).toBeVisible();
+      await expect(commentDialog).toContainText('Comment on Button #book_button');
+
+      await commentInput.fill('Make this button primary and rename to Reserve');
+      await commentDialog.getByRole('button', {name: 'Add comment', exact: true}).click();
+      await expect(commentDialog).toBeHidden();
+
+      await expect(editCommentButton).toHaveCSS('opacity', '1');
+      await expect(editCommentButton.locator('mat-icon')).toHaveText('comment');
+      await expect(pendingBar).toBeVisible();
+      await expect(pendingBar.getByRole('button', {name: '1 comment to send'})).toBeVisible();
+      await expect(pendingCommentButton).toContainText(
+        'Make this button primary and rename to Reserve',
+      );
+      await expect(chatPanel.getByRole('button', {name: 'Send prompt'})).toBeEnabled();
+    });
+
+    await test.step('edit the comment and verify the updated preview in Gemini Chat', async () => {
+      await editCommentButton.click();
+      await expect(commentDialog).toBeVisible();
+      await commentInput.fill('Use outlined style');
+      await commentDialog.getByRole('button', {name: 'Save', exact: true}).click();
+      await expect(commentDialog).toBeHidden();
+      await expect(pendingCommentButton).toContainText('Use outlined style');
+    });
+
+    await test.step('jump back to the Component Tree and select the commented row when clicking the pending comment', async () => {
+      const titleRow = page.getByRole('row', {name: /#title\b/});
+      await titleRow.click();
+      await expect(titleRow).toHaveAttribute('aria-selected', 'true');
+      await expect(bookButtonRow).toHaveAttribute('aria-selected', 'false');
+
+      await page.getByRole('tab', {name: 'Rendered A2UI Preview'}).click();
+      await pendingCommentButton.click();
+      await expect(page.getByRole('tab', {name: 'Component Tree', selected: true})).toBeVisible();
+      await expect(bookButtonRow).toHaveAttribute('aria-selected', 'true');
+      await expect(commentDialog).toHaveCount(0);
+    });
+
+    await test.step('remove the comment and verify both tree indicator and pending bar clear', async () => {
+      await editCommentButton.click();
+      await expect(commentDialog).toBeVisible();
+      await commentDialog.getByRole('button', {name: 'Remove', exact: true}).click();
+      await expect(commentDialog).toBeHidden();
+      await expect(pendingBar).toBeHidden();
+      await expect(addCommentButton.locator('mat-icon')).toHaveText('edit');
+      await expect(addCommentButton).toHaveCSS('opacity', '0');
+      await expect(chatPanel.getByRole('button', {name: 'Send prompt'})).toBeDisabled();
+    });
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('submits a component comment to Gemini Chat, renders a bubble card, and sends component context', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await installGeminiFixture(page);
+    await page.addInitScript(() => {
+      if (window.top !== window) {
+        return;
+      }
+      localStorage.setItem('a2ui_composer_force_3p', 'true');
+      localStorage.removeItem('a2ui_composer_force_1p');
+    });
+    await page.route('**/config.json', route =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...LOCAL_RENDERERS_PAYLOAD,
+          apiKeys: {
+            default: {
+              displayName: 'E2E fake Gemini key',
+              apiKey: FAKE_GEMINI_API_KEY,
+            },
+          },
+        }),
+      }),
+    );
+
+    await page.goto(`/?renderer=${RENDERER_URLS.angular}`);
+    await expect(previewFrame(page).getByRole('button', {name: 'Search Cars'})).toBeVisible();
+
+    const updatedSurface = JSON.stringify({
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'sample-surface',
+        catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        components: [
+          {id: 'root', component: 'Column', children: ['book_button']},
+          {
+            id: 'book_button',
+            component: 'Button',
+            child: 'book_button_text',
+            variant: 'primary',
+            action: {event: {name: 'searchCars'}},
+          },
+          {id: 'book_button_text', component: 'Text', text: 'Reserve Now'},
+        ],
+      },
+    });
+    await setGeminiScenarios(page, [{chunks: splitTextIntoGeminiChunks(updatedSurface)}]);
+
+    const bookButtonRow = page.getByRole('row', {name: /#book_button\b/});
+    const addCommentButton = page.getByRole('button', {
+      name: 'Add comment on #book_button',
+      exact: true,
+    });
+    const commentDialog = page.locator('a2ui-composer-component-comment-dialog');
+    const chatPanel = page.locator('a2ui-composer-chat-panel');
+    const pendingBar = chatPanel.getByRole('region', {name: 'Pending component comments'});
+
+    await page.getByRole('tab', {name: 'Component Tree'}).click();
+    await bookButtonRow.hover();
+    await addCommentButton.click();
+    await expect(commentDialog).toBeVisible();
+    await commentDialog
+      .getByRole('textbox', {name: 'Comment for #book_button', exact: true})
+      .fill('Rename button to Reserve Now');
+    await commentDialog.getByRole('button', {name: 'Add comment', exact: true}).click();
+    await expect(commentDialog).toBeHidden();
+    await expect(pendingBar).toBeVisible();
+
+    await chatPanel.getByRole('button', {name: 'Send prompt'}).click();
+
+    await expect(pendingBar).toBeHidden();
+    await expect(addCommentButton.locator('mat-icon')).toHaveText('edit');
+    await expect(addCommentButton).toHaveCSS('opacity', '0');
+    const bubbleCommentCard = chatPanel.locator('.bubble-comment-card');
+    await expect(bubbleCommentCard).toBeVisible();
+    await expect(bubbleCommentCard).toContainText('Button #book_button');
+    await expect(bubbleCommentCard).toContainText('Rename button to Reserve Now');
+
+    await expect.poll(async () => (await getCapturedGeminiRequests(page)).length).toBe(1);
+    const [capturedRequest] = await getCapturedGeminiRequests(page);
+    const body = capturedRequest.body as {
+      contents?: Array<{role?: string; parts?: Array<{text?: string}>}>;
+    };
+    const lastUserTurn = body.contents?.filter(content => content.role === 'user').at(-1);
+    const commentPromptText =
+      (lastUserTurn?.parts ?? [])
+        .map(part => part.text)
+        .filter((text): text is string => typeof text === 'string')
+        .at(-1) ?? '';
+    expect(commentPromptText).toMatch(/^## Component Comments/);
+    expect(commentPromptText).toContain('Rename button to Reserve Now');
+    expect(commentPromptText).toContain('Current component: {"id":"book_button"');
+    expect(commentPromptText).toContain('Descendant components:');
+    expect(commentPromptText).toContain('- "book_button_text" ("Text"):');
+
+    await page.getByRole('tab', {name: 'Rendered A2UI Preview'}).click();
+    await expect(previewFrame(page).getByRole('button', {name: 'Reserve Now'})).toBeVisible({
+      timeout: 20_000,
+    });
     expect(pageErrors).toEqual([]);
   });
 });

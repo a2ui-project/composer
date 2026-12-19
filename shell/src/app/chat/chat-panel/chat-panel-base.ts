@@ -15,12 +15,14 @@
  */
 
 import {
+  afterNextRender,
   computed,
   DestroyRef,
   Directive,
   effect,
   ElementRef,
   inject,
+  Injector,
   input,
   linkedSignal,
 } from '@angular/core';
@@ -38,8 +40,9 @@ import {
   parseAndHealJsonLines,
 } from '../a2ui-payload-parser/a2ui-payload-parser';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
-import {ChatCoordinator} from '../chat-coordinator/chat-coordinator';
+import {ChatCoordinator, SubmitPromptOptions} from '../chat-coordinator/chat-coordinator';
 import {ChatState} from '../chat-state/chat-state';
+import {ComponentComment, ComponentComments} from '../component-comments/component-comments';
 import {LlmMessage, MessageRole} from '../llm-client/llm-client';
 import {PipelineStatus} from '../pipeline-status/pipeline-status';
 import {StateSync} from '../state-sync/state-sync';
@@ -84,9 +87,12 @@ export class AutoScroll {
 @Directive()
 export abstract class ChatPanelBase {
   private readonly destroyRef = inject(DestroyRef);
+  private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   private readonly chatCoordinator = inject(ChatCoordinator);
   protected readonly chatCleaner = inject(ChatCleaner);
   protected readonly chatState = inject(ChatState);
+  private readonly componentComments = inject(ComponentComments);
   private readonly stateSync = inject(StateSync);
   private readonly dialog = inject(MatDialog);
   private readonly catalogManagement = inject(CatalogManagement);
@@ -169,6 +175,12 @@ export abstract class ChatPanelBase {
     computation: () => [],
   });
 
+  /** Pending component comments queued to be sent with the next user turn. */
+  protected readonly pendingComments = this.componentComments.comments;
+
+  /** Count of pending component comments queued for the next turn. */
+  protected readonly pendingCommentCount = this.componentComments.count;
+
   /**
    * Reactively computed visible logs history turns log list excluding
    * system specs.
@@ -183,6 +195,7 @@ export abstract class ChatPanelBase {
           m.role !== MessageRole.SYSTEM &&
           (!!m.content?.trim() ||
             (m.attachments && m.attachments.length > 0) ||
+            (m.componentComments && m.componentComments.length > 0) ||
             !!m.thinking ||
             m.role === MessageRole.ERROR),
       )
@@ -255,16 +268,15 @@ export abstract class ChatPanelBase {
   /**
    * Delegates plain instructions text queries to GenAI pipeline.
    */
-  protected async submitPrompt(options?: {
-    promptId?: string;
-    promptTurnIndex?: number;
-    retryOfPromptId?: string;
-  }): Promise<void> {
+  protected async submitPrompt(options?: SubmitPromptOptions): Promise<void> {
     const textVal = this.userPrompt().trim();
     const attachments = [...this.attachedFiles()];
+    const {componentComments: explicitComments, ...forwardOptions} = options ?? {};
+    const hasExplicitComments = explicitComments !== undefined;
+    const comments = hasExplicitComments ? [...explicitComments] : [...this.pendingComments()];
     // Pressing Enter calls this directly, so it repeats the Send button's checks.
     if (
-      (!textVal && attachments.length === 0) ||
+      (!textVal && attachments.length === 0 && comments.length === 0) ||
       this.isLocked() ||
       this.isReadingFiles() ||
       this.isChatDisabled() ||
@@ -274,6 +286,7 @@ export abstract class ChatPanelBase {
     }
 
     const resetNonceBefore = this.stateSync.sessionResetNonce();
+    const resetGenerationBefore = this.componentComments.resetGeneration();
     let screenshotSuccess = true;
     if (this.includeScreenshot()) {
       this.isReadingFiles.set(true);
@@ -281,7 +294,7 @@ export abstract class ChatPanelBase {
         const screenshotDataUrl = await this.screenshotCaptureService.captureScreenshot(
           this.hostCommunication.getIframeElement(),
         );
-        if (this.stateSync.sessionResetNonce() !== resetNonceBefore) {
+        if (this.componentComments.resetGeneration() !== resetGenerationBefore) {
           return;
         }
         if (screenshotDataUrl) {
@@ -295,7 +308,7 @@ export abstract class ChatPanelBase {
           });
         }
       } catch (err) {
-        if (this.stateSync.sessionResetNonce() !== resetNonceBefore) {
+        if (this.componentComments.resetGeneration() !== resetGenerationBefore) {
           return;
         }
         this.logger.error('Failed to capture screenshot context:', err);
@@ -307,16 +320,38 @@ export abstract class ChatPanelBase {
       }
     }
 
-    if (!screenshotSuccess) {
+    if (
+      !screenshotSuccess ||
+      this.isLocked() ||
+      this.isChatDisabled() ||
+      !this.isHandshakeComplete()
+    ) {
       return;
     }
 
-    // Clear prompt textarea draft and attachments only after successful capture
+    // Clear prompt textarea draft, attachments, and submitted pending comments only after successful capture
     this.userPrompt.set('');
     this.attachedFiles.set([]);
+    if (!hasExplicitComments && comments.length > 0) {
+      for (const comment of comments) {
+        if (
+          this.componentComments.getComment(comment.surfaceId, comment.componentId)?.text ===
+          comment.text
+        ) {
+          this.componentComments.removeComment(comment.surfaceId, comment.componentId);
+        }
+      }
+    }
+
+    const submitOptions =
+      comments.length > 0
+        ? {...forwardOptions, componentComments: comments}
+        : options
+          ? forwardOptions
+          : undefined;
 
     // Trigger vertex async pipeline stream completions
-    await this.chatCoordinator.submitPrompt(textVal, attachments, options);
+    await this.chatCoordinator.submitPrompt(textVal, attachments, submitOptions);
   }
 
   /**
@@ -409,12 +444,13 @@ export abstract class ChatPanelBase {
   protected async retryPrompt(
     prompt: string,
     attachments: AttachedFile[] = [],
-    options?: {promptId?: string},
+    options?: {promptId?: string; componentComments?: readonly ComponentComment[]},
   ): Promise<void> {
     this.userPrompt.set(prompt);
     this.attachedFiles.set(attachments);
     await this.submitPrompt({
       retryOfPromptId: options?.promptId,
+      componentComments: options?.componentComments ?? [],
     });
   }
 
@@ -526,6 +562,72 @@ export abstract class ChatPanelBase {
 
   protected removeAttachment(index: number): void {
     this.attachedFiles.update(current => current.filter((_, i) => i !== index));
+  }
+
+  protected removePendingComment(comment: ComponentComment): void {
+    if (this.isLocked() || this.isReadingFiles()) {
+      return;
+    }
+    const removedIndex = this.pendingComments().findIndex(
+      item => item.surfaceId === comment.surfaceId && item.componentId === comment.componentId,
+    );
+    if (removedIndex === -1) {
+      return;
+    }
+    this.componentComments.removeComment(comment.surfaceId, comment.componentId);
+    afterNextRender(
+      () => {
+        this.restoreFocusAfterCommentRemoval(removedIndex);
+      },
+      {injector: this.injector},
+    );
+  }
+
+  protected clearPendingComments(): void {
+    if (this.isLocked() || this.isReadingFiles()) {
+      return;
+    }
+    const hadComments = this.pendingCommentCount() > 0;
+    this.componentComments.clearComments();
+    if (!hadComments) {
+      return;
+    }
+    afterNextRender(
+      () => {
+        if (this.pendingCommentCount() === 0) {
+          this.focusPromptTextarea();
+        }
+      },
+      {injector: this.injector},
+    );
+  }
+
+  private restoreFocusAfterCommentRemoval(removedIndex: number): void {
+    if (this.pendingCommentCount() === 0) {
+      this.focusPromptTextarea();
+      return;
+    }
+    const removeButtons = this.elementRef.nativeElement.querySelectorAll<HTMLButtonElement>(
+      'a2ui-composer-pending-comments-bar .remove-comment-button',
+    );
+    const targetButton = removeButtons[Math.min(removedIndex, removeButtons.length - 1)];
+    if (targetButton && !targetButton.disabled) {
+      targetButton.focus();
+    }
+  }
+
+  private focusPromptTextarea(): void {
+    const promptTextarea = this.elementRef.nativeElement.querySelector<HTMLTextAreaElement>(
+      '.prompt-form-field textarea',
+    );
+    if (promptTextarea && !promptTextarea.disabled) {
+      promptTextarea.focus();
+    }
+  }
+
+  protected focusCommentedComponent(comment: ComponentComment): void {
+    window.dispatchEvent(new OpenPanelEvent(ComposerPanelId.ComponentTree));
+    this.componentComments.requestSelectComponent(comment.surfaceId, comment.componentId);
   }
 
   protected isImage(mimeType: string): boolean {
