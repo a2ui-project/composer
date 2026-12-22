@@ -3461,7 +3461,7 @@ I'll output bad JSON.
       expect(componentComments.comments()).toEqual([]);
     });
 
-    it('restores submitted comments when a renderer tool switch ends in an unsupported-request refusal', async () => {
+    function setupUnsupportedRendererToolSwitch(): void {
       const v10Catalog: CatalogJson = {
         $id: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
         protocolVersion: '1.0',
@@ -3482,6 +3482,11 @@ I'll output bad JSON.
         configProviderMock.rendererUrl.set('samples/react-slack-catalog/');
       });
       llmClientMock.chatStream.mockResolvedValueOnce(toolStream());
+    }
+
+    it('restores submitted comments when a renderer tool switch keeps an edited draft and ends in an unsupported-request refusal', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(true);
+      setupUnsupportedRendererToolSwitch();
       const comment: ComponentComment = {
         surfaceId: 's1',
         componentId: 'cta_btn',
@@ -3494,6 +3499,24 @@ I'll output bad JSON.
       });
 
       expect(TestBed.inject(ComponentComments).comments()).toEqual([comment]);
+    });
+
+    it('does not restore submitted comments when a renderer tool switch replaces an unedited sample and ends in an unsupported-request refusal', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(false);
+      setupUnsupportedRendererToolSwitch();
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Drop when sample is replaced',
+      };
+
+      await service.submitPrompt('Make a v0.9 card on the target renderer', [], {
+        componentComments: [comment],
+      });
+
+      expect(stateSyncMock.flushDraft).toHaveBeenCalledOnce();
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([]);
     });
 
     it('restores submitted comments when the model response fails JSON parsing', async () => {

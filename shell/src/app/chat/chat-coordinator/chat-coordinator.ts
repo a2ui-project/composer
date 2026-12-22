@@ -874,6 +874,7 @@ export class ChatCoordinator {
     }
     const replacesSample = changedRenderer && !hadEditedDraft;
     if (replacesSample) {
+      this.componentComments.clearComments();
       this.stateSync.flushDraft();
     }
     const decision = selectGenerationVersion({
