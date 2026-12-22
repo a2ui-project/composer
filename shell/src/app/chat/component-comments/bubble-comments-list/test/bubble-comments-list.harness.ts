@@ -22,7 +22,13 @@ import {ComponentHarness} from '@angular/cdk/testing';
 export class BubbleCommentsListHarness extends ComponentHarness {
   static hostSelector = 'a2ui-composer-bubble-comments-list';
 
+  private readonly getListElement = this.locatorForOptional('ul.bubble-comments-list[role="list"]');
   private readonly getCardHarnesses = this.locatorForAll(BubbleCommentCardHarness);
+
+  async getListAriaLabel(): Promise<string | null> {
+    const list = await this.getListElement();
+    return list ? list.getAttribute('aria-label') : null;
+  }
 
   async getComments(): Promise<Array<{label: string; text: string}>> {
     const cards = await this.getCardHarnesses();
@@ -31,7 +37,7 @@ export class BubbleCommentsListHarness extends ComponentHarness {
 }
 
 class BubbleCommentCardHarness extends ComponentHarness {
-  static hostSelector = '.bubble-comment-card';
+  static hostSelector = 'li.bubble-comment-card';
 
   private readonly getTargetElement = this.locatorFor('.bubble-comment-target');
   private readonly getTextElement = this.locatorFor('.bubble-comment-text');

@@ -14,19 +14,22 @@
  limitations under the License.
 -->
 
-@for (comment of comments(); track $index) {
-  <div class="bubble-comment-card">
-    <div class="bubble-comment-target">
-      <mat-icon class="bubble-comment-icon" aria-hidden="true">comment</mat-icon>
-      @if (hasMultipleSurfaces()) {
-        {{ comment.surfaceId }} ·{{ ' ' }}
-      }
-      @if (comment.componentType) {
-        <span class="bubble-comment-type">{{ comment.componentType }}</span
-        >{{ ' ' }}
-      }
-      <code class="bubble-comment-id">#{{ comment.componentId }}</code>
-    </div>
-    <p class="bubble-comment-text">{{ comment.text }}</p>
-  </div>
+@if (comments().length > 0) {
+  <ul class="bubble-comments-list" role="list" aria-label="Component comments">
+    @for (comment of comments(); track $index) {
+      <li class="bubble-comment-card">
+        <div class="bubble-comment-target">
+          <mat-icon class="bubble-comment-icon" aria-hidden="true">comment</mat-icon>
+          @if (hasMultipleSurfaces()) {
+            {{ comment.surfaceId }} ·{{ ' ' }}
+          }
+          @if (comment.componentType) {
+            <span class="bubble-comment-type">{{ comment.componentType }}</span>{{ ' ' }}
+          }
+          <code class="bubble-comment-id">#{{ comment.componentId }}</code>
+        </div>
+        <p class="bubble-comment-text">{{ comment.text }}</p>
+      </li>
+    }
+  </ul>
 }

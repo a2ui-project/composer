@@ -53,10 +53,18 @@ describe('BubbleCommentsList', () => {
       {surfaceId: 'main', componentId: 'ghost', componentType: null, text: 'Add component'},
     ]);
 
+    expect(await harness.getListAriaLabel()).toBe('Component comments');
     expect(await harness.getComments()).toEqual([
       {label: 'Button #btn', text: 'Make primary'},
       {label: '#ghost', text: 'Add component'},
     ]);
+  });
+
+  it('omits the list element when comments are empty', async () => {
+    const harness = await createHarness([]);
+
+    expect(await harness.getListAriaLabel()).toBeNull();
+    expect(await harness.getComments()).toEqual([]);
   });
 
   it('prefixes labels with surface IDs when comments span multiple surfaces', async () => {
