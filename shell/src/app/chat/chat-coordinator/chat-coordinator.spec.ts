@@ -3498,6 +3498,7 @@ I'll output bad JSON.
         componentComments: [comment],
       });
 
+      expect(chatStateMock.chatHistory().at(-1)?.isRefusal).toBe(true);
       expect(TestBed.inject(ComponentComments).comments()).toEqual([comment]);
     });
 
@@ -3515,7 +3516,123 @@ I'll output bad JSON.
         componentComments: [comment],
       });
 
+      expect(chatStateMock.chatHistory().at(-1)?.isRefusal).toBe(true);
       expect(stateSyncMock.flushDraft).toHaveBeenCalledOnce();
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([]);
+    });
+
+    function setupRendererToolSwitch(): void {
+      rendererSelection.selectRenderer.mockImplementation(async () => {
+        configProviderMock.rendererUrl.set('samples/react-slack-catalog/');
+        activeCatalogSignal.set({
+          catalogId: 'slack-catalog',
+          components: {Text: {type: 'object'}},
+        });
+      });
+      llmClientMock.chatStream.mockResolvedValueOnce(toolStream());
+    }
+
+    it('omits replaced-sample comments from retryable error bubbles after a sample-replacing renderer tool switch', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(false);
+      setupRendererToolSwitch();
+      llmClientMock.chatStream.mockRejectedValueOnce(new Error('HTTP 503 Service Unavailable'));
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Drop before retryable error',
+      };
+
+      await service.submitPrompt('Switch to Slack', [], {
+        componentComments: [comment],
+      });
+
+      const errorTurn = chatStateMock.chatHistory().at(-1);
+      expect(errorTurn?.role).toBe(MessageRole.ERROR);
+      expect(errorTurn?.isRetryable).toBe(true);
+      expect(errorTurn?.originalPrompt).toBe('Switch to Slack');
+      expect(errorTurn?.componentComments).toBeUndefined();
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([]);
+    });
+
+    it('disables retry on 503 errors when a sample-replacing renderer tool switch invalidates a comment-only prompt', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(false);
+      setupRendererToolSwitch();
+      llmClientMock.chatStream.mockRejectedValueOnce(new Error('HTTP 503 Service Unavailable'));
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Comment-only prompt on replaced sample',
+      };
+
+      await service.submitPrompt('', [], {
+        componentComments: [comment],
+      });
+
+      const errorTurn = chatStateMock.chatHistory().at(-1);
+      expect(errorTurn?.role).toBe(MessageRole.ERROR);
+      expect(errorTurn?.isRetryable).toBeUndefined();
+      expect(errorTurn?.componentComments).toBeUndefined();
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([]);
+    });
+
+    it('does not restore submitted comments when a sample-replacing tool switch is cancelled after the preview changes renderers', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(false);
+      const started = createDeferred<void>();
+      rendererSelection.selectRenderer.mockImplementation(async (_id, signal) => {
+        configProviderMock.rendererUrl.set('samples/react-slack-catalog/');
+        started.resolve();
+        await new Promise<void>((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), {once: true}),
+        );
+      });
+      llmClientMock.chatStream.mockResolvedValueOnce(toolStream());
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Drop after preview switches',
+      };
+
+      const submission = service.submitPrompt('Switch to Slack', [], {
+        componentComments: [comment],
+      });
+      await started.promise;
+      service.cancelActiveStream();
+      await submission;
+      TestBed.tick();
+      await Promise.resolve();
+
+      expect(stateSyncMock.flushDraft).not.toHaveBeenCalled();
+      expect(TestBed.inject(ComponentComments).comments()).toEqual([]);
+    });
+
+    it('omits replaced-sample comments from retryable error bubbles when a sample-replacing tool switch fails after the preview changes renderers', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(false);
+      rendererSelection.selectRenderer.mockImplementation(async () => {
+        configProviderMock.rendererUrl.set('samples/react-slack-catalog/');
+        throw new Error('HTTP 504 Gateway Timeout');
+      });
+      llmClientMock.chatStream.mockResolvedValueOnce(toolStream());
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Drop after failed preview switch',
+      };
+
+      await service.submitPrompt('Switch to Slack', [], {
+        componentComments: [comment],
+      });
+      TestBed.tick();
+      await Promise.resolve();
+
+      const errorTurn = chatStateMock.chatHistory().at(-1);
+      expect(errorTurn?.role).toBe(MessageRole.ERROR);
+      expect(errorTurn?.isRetryable).toBe(true);
+      expect(errorTurn?.originalPrompt).toBe('Switch to Slack');
+      expect(errorTurn?.componentComments).toBeUndefined();
       expect(TestBed.inject(ComponentComments).comments()).toEqual([]);
     });
 
@@ -3594,6 +3711,31 @@ I'll output bad JSON.
       rejectStream(new Error('Fatal error'));
       await submission;
 
+      expect(componentComments.comments()).toEqual([]);
+    });
+
+    it('omits stale comments from retryable error bubbles when externalDraftNonce increments mid-stream', async () => {
+      const componentComments = TestBed.inject(ComponentComments);
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Prior draft comment',
+      };
+      const streamRequest = createDeferred<LlmStreamResponse>();
+      llmClientMock.chatStream.mockReturnValueOnce(streamRequest.promise);
+
+      const submission = service.submitPrompt('Update button', [], {
+        componentComments: [comment],
+      });
+      stateSyncMock.externalDraftNonce.update(n => n + 1);
+      streamRequest.reject(new Error('HTTP 504 Gateway Timeout'));
+      await submission;
+
+      const errorTurn = chatStateMock.chatHistory().at(-1);
+      expect(errorTurn?.role).toBe(MessageRole.ERROR);
+      expect(errorTurn?.isRetryable).toBe(true);
+      expect(errorTurn?.componentComments).toBeUndefined();
       expect(componentComments.comments()).toEqual([]);
     });
   });

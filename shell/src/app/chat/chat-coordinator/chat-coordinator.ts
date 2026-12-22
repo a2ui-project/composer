@@ -848,6 +848,7 @@ export class ChatCoordinator {
       renderer.rendererUrl,
       run.rendererUrl,
     );
+    const replacesSample = changedRenderer && !hadEditedDraft;
     this.expectedToolRendererUrl = changedRenderer ? renderer.rendererUrl : undefined;
     try {
       await this.rendererSelection.selectRenderer(renderer.id, run.toolSignal);
@@ -856,14 +857,18 @@ export class ChatCoordinator {
       // switch to it. It runs on Angular's next change detection, which can come after
       // this, for example when the switch is cancelled right after Settings commits it.
       // So the URL is cleared here only if the preview never switched to it.
-      if (
-        run.requestId === this.activeRequestId &&
-        !this.environmentContext.isSameRendererUrl(
+      if (run.requestId === this.activeRequestId) {
+        const switchedToTarget = this.environmentContext.isSameRendererUrl(
           this.configProvider.rendererUrl(),
           renderer.rendererUrl,
-        )
-      ) {
-        this.expectedToolRendererUrl = undefined;
+        );
+        if (switchedToTarget) {
+          if (replacesSample) {
+            this.componentComments.clearComments();
+          }
+        } else {
+          this.expectedToolRendererUrl = undefined;
+        }
       }
     }
     if (run.requestId !== this.activeRequestId) {
@@ -872,9 +877,7 @@ export class ChatCoordinator {
     if (this.cancelReason !== null) {
       throw this.cancelError();
     }
-    const replacesSample = changedRenderer && !hadEditedDraft;
     if (replacesSample) {
-      this.componentComments.clearComments();
       this.stateSync.flushDraft();
     }
     const decision = selectGenerationVersion({
@@ -1176,11 +1179,16 @@ export class ChatCoordinator {
       this.finalizeStream(PipelineStatus.FAILED);
     }
 
-    const parsed = this.errorPresenter.parseError(
-      lowerMsg,
-      cleanMsg,
-      Boolean(originalPrompt || attachments.length > 0 || componentComments.length > 0),
+    const validComments =
+      commentResetGeneration === undefined ||
+      this.componentComments.resetGeneration() === commentResetGeneration
+        ? componentComments
+        : [];
+    const hasRetryPayload = Boolean(
+      originalPrompt || attachments.length > 0 || validComments.length > 0,
     );
+    const parsed = this.errorPresenter.parseError(lowerMsg, cleanMsg, hasRetryPayload);
+    const isRetryable = parsed.isRetryable && hasRetryPayload;
 
     let exceptionDetails = '';
     if (err instanceof Error) {
@@ -1213,12 +1221,12 @@ export class ChatCoordinator {
         errorDetails: redactedErrorDetails,
         errorTip: redactedErrorTip,
         promptId,
-        ...(parsed.isRetryable
+        ...(isRetryable
           ? {
               isRetryable: true,
               originalPrompt,
               attachments,
-              ...(componentComments.length > 0 ? {componentComments} : {}),
+              ...(validComments.length > 0 ? {componentComments: validComments} : {}),
             }
           : {}),
       };
@@ -1230,8 +1238,8 @@ export class ChatCoordinator {
       return updated;
     });
     // Retryable errors keep comments on the error bubble for the Retry button.
-    if (!parsed.isRetryable) {
-      this.componentComments.restoreComments(componentComments, commentResetGeneration);
+    if (!isRetryable) {
+      this.componentComments.restoreComments(validComments, commentResetGeneration);
     }
   }
 }
