@@ -14,7 +14,19 @@
  * limitations under the License.
  */
 
-import {Component, computed, input, output, signal} from '@angular/core';
+import {
+  AfterRenderRef,
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+  viewChildren,
+} from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
 import {MatIconModule} from '@angular/material/icon';
 import {
@@ -37,6 +49,13 @@ let nextPendingCommentsListId = 0;
   styleUrl: './pending-comments-bar.scss',
 })
 export class PendingCommentsBar {
+  private readonly injector = inject(Injector);
+  private readonly removeButtons = viewChildren<unknown, ElementRef<HTMLButtonElement>>(
+    'removeButton',
+    {read: ElementRef},
+  );
+  private pendingRemoveFocusRef: AfterRenderRef | null = null;
+
   /** Pending component comments queued for the next turn. */
   readonly comments = input.required<readonly ComponentComment[]>();
 
@@ -62,6 +81,35 @@ export class PendingCommentsBar {
 
   protected toggleExpanded(): void {
     this.expanded.update(expanded => !expanded);
+  }
+
+  protected onRemoveClick(comment: ComponentComment, index: number): void {
+    if (this.disabled()) {
+      return;
+    }
+    const removedKey = this.commentTrackKey(comment);
+    this.removeComment.emit(comment);
+    this.pendingRemoveFocusRef?.destroy();
+    this.pendingRemoveFocusRef = afterNextRender(
+      () => {
+        this.pendingRemoveFocusRef = null;
+        if (
+          this.disabled() ||
+          this.comments().some(item => this.commentTrackKey(item) === removedKey)
+        ) {
+          return;
+        }
+        const buttons = this.removeButtons();
+        if (buttons.length === 0) {
+          return;
+        }
+        const targetButton = buttons[Math.min(index, buttons.length - 1)]?.nativeElement;
+        if (targetButton && !targetButton.disabled) {
+          targetButton.focus();
+        }
+      },
+      {injector: this.injector},
+    );
   }
 
   protected commentTrackKey(comment: ComponentComment): string {

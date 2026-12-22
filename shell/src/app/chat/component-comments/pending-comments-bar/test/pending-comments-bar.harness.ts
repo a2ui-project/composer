@@ -75,6 +75,10 @@ export class PendingCommentsBarHarness extends ComponentHarness {
     return (await this.getItemAt(index)).getRemoveAriaLabel();
   }
 
+  async isRemoveFocusedAt(index: number): Promise<boolean> {
+    return (await this.getItemAt(index)).isRemoveFocused();
+  }
+
   async clickClear(): Promise<void> {
     await (await this.getClearButton()).click();
   }
@@ -126,5 +130,9 @@ class PendingCommentItemHarness extends ComponentHarness {
   async getRemoveAriaLabel(): Promise<string | null> {
     const button = await this.getRemoveButton();
     return (await button.host()).getAttribute('aria-label');
+  }
+
+  async isRemoveFocused(): Promise<boolean> {
+    return (await this.getRemoveButton()).isFocused();
   }
 }

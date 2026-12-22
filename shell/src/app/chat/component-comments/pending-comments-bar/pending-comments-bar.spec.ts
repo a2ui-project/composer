@@ -149,4 +149,53 @@ describe('PendingCommentsBar', () => {
     expect(await harness.isClearDisabled()).toBe(true);
     expect(await harness.isRemoveDisabledAt(0)).toBe(true);
   });
+
+  it('moves focus to the next remove button when a non-last comment is removed', async () => {
+    const comments: ComponentComment[] = [
+      {surfaceId: 's1', componentId: 'first', componentType: 'Button', text: 'First'},
+      {surfaceId: 's1', componentId: 'second', componentType: 'Text', text: 'Second'},
+      {surfaceId: 's1', componentId: 'third', componentType: 'Card', text: 'Third'},
+    ];
+    const {fixture, host, harness} = await createHost(comments);
+    host.onRemove.mockImplementation(removed => {
+      host.comments.update(items => items.filter(item => item !== removed));
+    });
+
+    await harness.clickRemoveAt(1);
+    fixture.detectChanges();
+
+    expect(await harness.getRemoveAriaLabelAt(1)).toBe('Remove comment on #third');
+    expect(await harness.isRemoveFocusedAt(1)).toBe(true);
+  });
+
+  it('moves focus to the previous remove button when the last comment is removed', async () => {
+    const comments: ComponentComment[] = [
+      {surfaceId: 's1', componentId: 'first', componentType: 'Button', text: 'First'},
+      {surfaceId: 's1', componentId: 'second', componentType: 'Text', text: 'Second'},
+    ];
+    const {fixture, host, harness} = await createHost(comments);
+    host.onRemove.mockImplementation(removed => {
+      host.comments.update(items => items.filter(item => item !== removed));
+    });
+
+    await harness.clickRemoveAt(1);
+    fixture.detectChanges();
+
+    expect(await harness.getRemoveAriaLabelAt(0)).toBe('Remove comment on #first');
+    expect(await harness.isRemoveFocusedAt(0)).toBe(true);
+  });
+
+  it('does not move focus when the parent ignores removeComment', async () => {
+    const comments: ComponentComment[] = [
+      {surfaceId: 's1', componentId: 'first', componentType: 'Button', text: 'First'},
+      {surfaceId: 's1', componentId: 'second', componentType: 'Text', text: 'Second'},
+    ];
+    const {fixture, harness} = await createHost(comments);
+
+    await harness.clickRemoveAt(0);
+    fixture.detectChanges();
+
+    expect(await harness.isRemoveFocusedAt(0)).toBe(false);
+    expect(await harness.isRemoveFocusedAt(1)).toBe(false);
+  });
 });

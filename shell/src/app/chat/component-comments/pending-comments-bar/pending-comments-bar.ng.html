@@ -58,19 +58,19 @@
                 <span class="pending-comment-surface">{{ comment.surfaceId }} ·</span>{{ ' ' }}
               }
               @if (comment.componentType) {
-                <span class="pending-comment-type">{{ comment.componentType }}</span
-                >{{ ' ' }}
+                <span class="pending-comment-type">{{ comment.componentType }}</span>{{ ' ' }}
               }
               <code class="pending-comment-id">#{{ comment.componentId }}</code>
             </span>
             <span class="pending-comment-preview">{{ comment.text }}</span>
           </button>
           <button
+            #removeButton
             mat-icon-button
             type="button"
             class="remove-comment-button"
             [disabled]="disabled()"
-            (click)="removeComment.emit(comment)"
+            (click)="onRemoveClick(comment, $index)"
             [attr.aria-label]="
               hasMultipleSurfaces()
                 ? 'Remove comment on ' + comment.surfaceId + ' #' + comment.componentId
