@@ -183,21 +183,24 @@
 
 .pending-comment-item .remove-comment-button {
   --mat-icon-button-state-layer-size: 24px;
-  --mat-icon-button-touch-target-size: 24px;
   --mat-icon-button-touch-target-display: none;
+  --mat-icon-button-icon-color: var(--mat-sys-on-surface-variant);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
   padding: 0;
-  color: var(--mat-sys-on-surface-variant);
   opacity: 0.75;
 
   mat-icon {
     font-size: 16px;
     width: 16px;
     height: 16px;
+  }
+
+  &:disabled {
+    opacity: 1;
   }
 
   &:hover:not(:disabled),
