@@ -1686,6 +1686,63 @@ describe('ComponentTree', () => {
       }
     });
 
+    function stubAnimationFrames(view: Window): () => void {
+      const pendingFrames = new Map<number, FrameRequestCallback>();
+      let nextFrameId = 1;
+      vi.spyOn(view, 'requestAnimationFrame').mockImplementation(callback => {
+        const id = nextFrameId++;
+        pendingFrames.set(id, callback);
+        return id;
+      });
+      vi.spyOn(view, 'cancelAnimationFrame').mockImplementation(id => {
+        pendingFrames.delete(id);
+      });
+      return () => {
+        const callbacks = Array.from(pendingFrames.values());
+        pendingFrames.clear();
+        for (const callback of callbacks) {
+          callback(0);
+        }
+      };
+    }
+
+    it('retries focusing the selected row on the next animation frame when initial focus is blocked', async () => {
+      const originalFocus = HTMLElement.prototype.focus;
+      let blockedAttempts = 1;
+      vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+        this: HTMLElement,
+        options?: FocusOptions,
+      ) {
+        if (blockedAttempts > 0) {
+          blockedAttempts--;
+          return;
+        }
+        originalFocus.call(this, options);
+      });
+      const flushAnimationFrame = stubAnimationFrames(TestBed.inject(DOCUMENT).defaultView!);
+
+      componentComments.requestSelectComponent('s', 'open');
+      fixture.detectChanges();
+
+      expect(await harness.getFocusedRowId()).toBeNull();
+
+      flushAnimationFrame();
+
+      expect(await harness.getFocusedRowId()).toBe('#open');
+    });
+
+    it('cancels a pending focus retry frame when the component is destroyed', () => {
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(() => {});
+      const flushAnimationFrame = stubAnimationFrames(TestBed.inject(DOCUMENT).defaultView!);
+
+      componentComments.requestSelectComponent('s', 'open');
+      fixture.detectChanges();
+      fixture.destroy();
+      flushAnimationFrame();
+
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+    });
+
     it('combines node status text with comment text in the row tooltip', async () => {
       activeDraft.set(
         formatJson([

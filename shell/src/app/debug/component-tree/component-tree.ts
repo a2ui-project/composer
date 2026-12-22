@@ -15,6 +15,7 @@
  */
 
 import {
+  AfterRenderRef,
   Component,
   DOCUMENT,
   DestroyRef,
@@ -70,6 +71,13 @@ interface VisibleNodeEntry {
   readonly surfaceId: string;
   readonly node: ComponentTreeNode;
 }
+
+/**
+ * Maximum animation frames to retry focusing a selected row after a panel switch.
+ * Dockview's overlay renderer clears `visibility: hidden` inside `requestAnimationFrame`,
+ * so an immediate `.focus()` during `afterNextRender` is ignored while the overlay is hidden.
+ */
+const MAX_FOCUS_RETRY_FRAMES = 2;
 
 function surfaceRoots(tree: SurfaceComponentTree): readonly ComponentTreeNode[] {
   return tree.root ? [tree.root, ...tree.unreachable] : tree.unreachable;
@@ -235,6 +243,8 @@ export class ComponentTree {
 
   private lastSentHighlight: {session: number; key: string} | null = null;
   private lastPointer: {readonly x: number; readonly y: number} | null = null;
+  private pendingFocusRenderRef: AfterRenderRef | null = null;
+  private pendingFocusFrameId: number | null = null;
   private activeCommentDialogRef: MatDialogRef<
     ComponentCommentDialog,
     ComponentCommentDialogResult
@@ -292,6 +302,7 @@ export class ComponentTree {
       ) {
         this.sendHighlight(null);
       }
+      this.cancelPendingFocus();
       this.activeCommentDialogRef?.close();
       this.activeCommentDialogRef = null;
     });
@@ -410,6 +421,7 @@ export class ComponentTree {
 
   selectNode(surfaceId: string, node: ComponentTreeNode, event?: Event): void {
     event?.preventDefault();
+    this.cancelPendingFocus();
     const ref: TreeNodeRef = {surfaceId, key: node.key, id: node.id};
     this.focused.set(ref);
     this._selected.set(ref);
@@ -571,18 +583,49 @@ export class ComponentTree {
       }
       this.collapsed.set(nextCollapsed);
     }
+    this.cancelPendingFocus();
     const ref: TreeNodeRef = {surfaceId, key: match.node.key, id: match.node.id};
     this.focused.set(ref);
     this._selected.set(ref);
-    afterNextRender(
+    const focusSelectedRow = (remainingFrames: number): void => {
+      const current = this.selected();
+      if (!current || current.surfaceId !== ref.surfaceId || current.key !== ref.key) {
+        return;
+      }
+      const selectedRow =
+        this.elementRef.nativeElement.querySelector<HTMLElement>('.tree-row.selected');
+      if (!selectedRow) return;
+      selectedRow.focus({preventScroll: true});
+      if (this.document.activeElement === selectedRow) {
+        selectedRow.scrollIntoView?.({block: 'nearest'});
+        return;
+      }
+      const view = this.document.defaultView;
+      if (remainingFrames > 0 && view?.requestAnimationFrame) {
+        this.pendingFocusFrameId = view.requestAnimationFrame(() => {
+          this.pendingFocusFrameId = null;
+          focusSelectedRow(remainingFrames - 1);
+        });
+        return;
+      }
+      selectedRow.scrollIntoView?.({block: 'nearest'});
+    };
+    this.pendingFocusRenderRef = afterNextRender(
       () => {
-        const selectedRow =
-          this.elementRef.nativeElement.querySelector<HTMLElement>('.tree-row.selected');
-        selectedRow?.scrollIntoView?.({block: 'nearest'});
-        selectedRow?.focus({preventScroll: true});
+        this.pendingFocusRenderRef = null;
+        focusSelectedRow(MAX_FOCUS_RETRY_FRAMES);
       },
       {injector: this.injector},
     );
+  }
+
+  private cancelPendingFocus(): void {
+    this.pendingFocusRenderRef?.destroy();
+    this.pendingFocusRenderRef = null;
+    if (this.pendingFocusFrameId !== null) {
+      this.document.defaultView?.cancelAnimationFrame?.(this.pendingFocusFrameId);
+      this.pendingFocusFrameId = null;
+    }
   }
 }
 

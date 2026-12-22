@@ -308,6 +308,7 @@ test.describe('Component Tree Panel', () => {
       await pendingCommentButton.click();
       await expect(page.getByRole('tab', {name: 'Component Tree', selected: true})).toBeVisible();
       await expect(bookButtonRow).toHaveAttribute('aria-selected', 'true');
+      await expect(bookButtonRow).toBeFocused();
       await expect(commentDialog).toHaveCount(0);
     });
 
