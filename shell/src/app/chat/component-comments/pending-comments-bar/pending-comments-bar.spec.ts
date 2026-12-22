@@ -100,6 +100,54 @@ describe('PendingCommentsBar', () => {
     expect(await harness.getToggleAriaControls()).toBeNull();
   });
 
+  it('stays collapsed when another comment is added while non-empty', async () => {
+    const first: ComponentComment = {
+      surfaceId: 'main',
+      componentId: 'book_button',
+      componentType: 'Button',
+      text: 'Make primary',
+    };
+    const second: ComponentComment = {
+      surfaceId: 'main',
+      componentId: 'title',
+      componentType: 'Text',
+      text: 'Increase size',
+    };
+    const {fixture, host, harness} = await createHost([first]);
+    await harness.toggleExpanded();
+    fixture.detectChanges();
+
+    host.comments.set([first, second]);
+    fixture.detectChanges();
+
+    expect(await harness.isExpanded()).toBe(false);
+  });
+
+  it('re-expands when comments become empty and non-empty again while mounted', async () => {
+    const first: ComponentComment = {
+      surfaceId: 'main',
+      componentId: 'book_button',
+      componentType: 'Button',
+      text: 'Make primary',
+    };
+    const next: ComponentComment = {
+      surfaceId: 'main',
+      componentId: 'subtitle',
+      componentType: 'Text',
+      text: 'Add subtitle',
+    };
+    const {fixture, host, harness} = await createHost([first]);
+    await harness.toggleExpanded();
+    fixture.detectChanges();
+
+    host.comments.set([]);
+    fixture.detectChanges();
+    host.comments.set([next]);
+    fixture.detectChanges();
+
+    expect(await harness.isExpanded()).toBe(true);
+  });
+
   it('disambiguates labels and remove aria-labels across multiple surfaces', async () => {
     const comments: ComponentComment[] = [
       {surfaceId: 'header', componentId: 'title', componentType: 'Text', text: 'Bold'},

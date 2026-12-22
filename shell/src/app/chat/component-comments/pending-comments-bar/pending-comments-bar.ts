@@ -23,8 +23,8 @@ import {
   computed,
   inject,
   input,
+  linkedSignal,
   output,
-  signal,
   viewChildren,
 } from '@angular/core';
 import {MatButtonModule} from '@angular/material/button';
@@ -71,7 +71,11 @@ export class PendingCommentsBar {
   /** Emits when the user clicks the Clear button. */
   readonly clearComments = output<void>();
 
-  protected readonly expanded = signal(true);
+  protected readonly expanded = linkedSignal<boolean, boolean>({
+    source: () => this.comments().length > 0,
+    computation: (hasComments, previous) =>
+      hasComments && !previous?.source ? true : (previous?.value ?? true),
+  });
 
   protected readonly listId = `pending-comments-list-${++nextPendingCommentsListId}`;
 
