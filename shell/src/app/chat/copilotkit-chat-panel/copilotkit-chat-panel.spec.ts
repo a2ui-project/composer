@@ -1860,9 +1860,7 @@ describe('CopilotKitChatPanel Gemini Dialogue Panel Integration', () => {
       fixture.detectChanges();
 
       expect(await harness.hasPendingCommentsBar()).toBe(false);
-      expect(document.activeElement).toBe(
-        fixture.nativeElement.querySelector('.prompt-form-field textarea'),
-      );
+      expect(await harness.isPromptFocused()).toBe(true);
     });
 
     it('focuses the next remove button when a non-last pending comment is removed', async () => {
@@ -1926,9 +1924,7 @@ describe('CopilotKitChatPanel Gemini Dialogue Panel Integration', () => {
       fixture.detectChanges();
 
       expect(await harness.hasPendingCommentsBar()).toBe(false);
-      expect(document.activeElement).toBe(
-        fixture.nativeElement.querySelector('.prompt-form-field textarea'),
-      );
+      expect(await harness.isPromptFocused()).toBe(true);
     });
 
     it('enables Send when pending comments are queued even if the prompt is empty', async () => {

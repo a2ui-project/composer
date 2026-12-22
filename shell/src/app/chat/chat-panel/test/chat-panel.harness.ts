@@ -109,6 +109,11 @@ export class ChatPanelHarness extends ComponentHarness {
     return input.isDisabled();
   }
 
+  async isPromptFocused(): Promise<boolean> {
+    const input = await this.getPromptInput();
+    return input ? input.isFocused() : false;
+  }
+
   async hasLoadingOverlay(): Promise<boolean> {
     const overlay = await this.locatorForOptional('.pipeline-overlay')();
     return overlay !== null;
