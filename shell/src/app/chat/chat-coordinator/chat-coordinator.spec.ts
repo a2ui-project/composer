@@ -3532,6 +3532,79 @@ I'll output bad JSON.
       llmClientMock.chatStream.mockResolvedValueOnce(toolStream());
     }
 
+    it('strips old-sample component JSON from comment turns on a sample-replacing renderer tool switch and subsequent turns', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(false);
+      stateSyncMock.activeDraftSignal.set(
+        v09Draft([
+          {id: 'cta_btn', component: 'Button', child: 'cta_label'},
+          {id: 'cta_label', component: 'Text', text: 'Old Sample Label'},
+        ]),
+      );
+      setupRendererToolSwitch();
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Make this a Slack approval action',
+      };
+
+      await service.submitPrompt('Switch to Slack', [], {
+        componentComments: [comment],
+      });
+      await service.submitPrompt('Now add a timestamp');
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(3);
+      const [firstMessages] = llmClientMock.chatStream.mock.calls[0];
+      const [postSwitchMessages] = llmClientMock.chatStream.mock.calls[1];
+      const [followUpMessages] = llmClientMock.chatStream.mock.calls[2];
+      const firstUser = firstMessages.find(m => m.role === MessageRole.USER);
+      const postSwitchUser = postSwitchMessages.find(m => m.role === MessageRole.USER);
+      const replayedUser = followUpMessages.find(m => m.role === MessageRole.USER);
+
+      expect(firstUser?.content).toContain('Current component:');
+      expect(firstUser?.content).toContain('Old Sample Label');
+      expect(postSwitchUser?.content).toContain('Switch to Slack');
+      expect(postSwitchUser?.content).toContain('Make this a Slack approval action');
+      expect(postSwitchUser?.content).not.toContain('Current component:');
+      expect(postSwitchUser?.content).not.toContain('Old Sample Label');
+      expect(replayedUser?.content).toContain('Make this a Slack approval action');
+      expect(replayedUser?.content).not.toContain('Current component:');
+      expect(replayedUser?.content).not.toContain('Old Sample Label');
+
+      const visibleUserTurn = chatStateMock
+        .chatHistory()
+        .find(m => m.role === MessageRole.USER && m.content === 'Switch to Slack');
+      expect(visibleUserTurn?.componentComments).toEqual([comment]);
+    });
+
+    it('keeps edited-draft component JSON on comment turns when a renderer tool switch preserves an edited draft', async () => {
+      stateSyncMock.hasEditedDraft.mockReturnValue(true);
+      stateSyncMock.activeDraftSignal.set(
+        v09Draft([
+          {id: 'cta_btn', component: 'Button', child: 'cta_label'},
+          {id: 'cta_label', component: 'Text', text: 'Edited Label'},
+        ]),
+      );
+      setupRendererToolSwitch();
+      const comment: ComponentComment = {
+        surfaceId: 's1',
+        componentId: 'cta_btn',
+        componentType: 'Button',
+        text: 'Keep this button style',
+      };
+
+      await service.submitPrompt('Convert this to Slack', [], {
+        componentComments: [comment],
+      });
+
+      expect(llmClientMock.chatStream).toHaveBeenCalledTimes(2);
+      const [postSwitchMessages] = llmClientMock.chatStream.mock.calls[1];
+      const postSwitchUser = postSwitchMessages.find(m => m.role === MessageRole.USER);
+      expect(postSwitchUser?.content).toContain('Current component:');
+      expect(postSwitchUser?.content).toContain('Edited Label');
+      expect(postSwitchUser?.content).toContain('Keep this button style');
+    });
+
     it('omits replaced-sample comments from retryable error bubbles after a sample-replacing renderer tool switch', async () => {
       stateSyncMock.hasEditedDraft.mockReturnValue(false);
       setupRendererToolSwitch();

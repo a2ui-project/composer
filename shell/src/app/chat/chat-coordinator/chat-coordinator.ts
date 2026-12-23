@@ -850,6 +850,7 @@ export class ChatCoordinator {
     );
     const replacesSample = changedRenderer && !hadEditedDraft;
     this.expectedToolRendererUrl = changedRenderer ? renderer.rendererUrl : undefined;
+    let strippedCommentContent: ReadonlyMap<string, string> = new Map();
     try {
       await this.rendererSelection.selectRenderer(renderer.id, run.toolSignal);
     } finally {
@@ -865,6 +866,7 @@ export class ChatCoordinator {
         if (switchedToTarget) {
           if (replacesSample) {
             this.componentComments.clearComments();
+            strippedCommentContent = this.stripCommentContextFromHistory();
           }
         } else {
           this.expectedToolRendererUrl = undefined;
@@ -917,14 +919,71 @@ export class ChatCoordinator {
         role: MessageRole.SYSTEM,
         content: this.buildSystemPromptFor(run.protocolVersion, run.replacesDraft, true),
       },
-      ...run.context.filter(
-        message =>
-          message.role !== MessageRole.SYSTEM &&
-          (!dropLayoutSnapshots || !this.chatCleaner.isUserLayoutSnapshot(message)),
-      ),
+      ...run.context
+        .filter(
+          message =>
+            message.role !== MessageRole.SYSTEM &&
+            (!dropLayoutSnapshots || !this.chatCleaner.isUserLayoutSnapshot(message)),
+        )
+        .map(message => {
+          if (message.role === MessageRole.USER && message.llmContent !== undefined) {
+            const strippedContent = strippedCommentContent.get(message.llmContent);
+            if (strippedContent !== undefined) {
+              return {...message, content: strippedContent, llmContent: strippedContent};
+            }
+          }
+          return message;
+        }),
     ];
     this.chatState.addRawLlmLog(LlmLogType.REQUEST, nextContext);
     return nextContext;
+  }
+
+  /**
+   * Rebuilds `llmContent` on commented user turns without serialized component JSON
+   * when a renderer switch replaces an unedited sample, preventing old-catalog JSON
+   * from leaking into the follow-up request or subsequent turns while keeping visible
+   * chat history intact.
+   */
+  private stripCommentContextFromHistory(): ReadonlyMap<string, string> {
+    const strippedByPreviousContent = new Map<string, string>();
+    const hasCommentedTurn = this.chatState
+      .chatHistory()
+      .some(
+        message =>
+          message.role === MessageRole.USER &&
+          Boolean(message.componentComments?.length) &&
+          message.llmContent !== undefined,
+      );
+    if (!hasCommentedTurn) {
+      return strippedByPreviousContent;
+    }
+    this.chatState.updateChatHistory(history => {
+      let changed = false;
+      const updated = history.map(message => {
+        if (
+          message.role !== MessageRole.USER ||
+          !message.componentComments?.length ||
+          message.llmContent === undefined
+        ) {
+          return message;
+        }
+        const strippedLlmContent = formatComponentCommentsPrompt({
+          prompt: message.content,
+          comments: message.componentComments,
+          draft: '',
+          catalog: null,
+        });
+        if (strippedLlmContent === message.llmContent) {
+          return message;
+        }
+        changed = true;
+        strippedByPreviousContent.set(message.llmContent, strippedLlmContent);
+        return {...message, llmContent: strippedLlmContent};
+      });
+      return changed ? updated : history;
+    });
+    return strippedByPreviousContent;
   }
 
   private cancelError(): Error {
