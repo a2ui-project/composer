@@ -135,6 +135,18 @@ describe('StateSync Autosave Draft Integrations', () => {
     expect(service.activeDraft()).toBe(newSharedJson);
   });
 
+  it('increments externalDraftNonce on injectExternalDraft without changing sessionResetNonce or incrementing on updateDraft', () => {
+    const initialExternalNonce = service.externalDraftNonce();
+    const initialSessionNonce = service.sessionResetNonce();
+
+    service.updateDraft('[{"version":"v0.9","createSurface":{"surfaceId":"local-edit"}}]');
+    expect(service.externalDraftNonce()).toBe(initialExternalNonce);
+
+    service.injectExternalDraft('[{"version":"v0.9","createSurface":{"surfaceId":"injected"}}]');
+    expect(service.externalDraftNonce()).toBe(initialExternalNonce + 1);
+    expect(service.sessionResetNonce()).toBe(initialSessionNonce);
+  });
+
   it('updates draft in-memory synchronously and ignores initial setup debouncer', () => {
     service.updateDraft('[{"version": "v0.9"}]');
     expect(service.hydrateActiveDraft()).toBe('[{"version": "v0.9"}]');

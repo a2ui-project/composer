@@ -1,0 +1,65 @@
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+<div class="dialog-header">
+  <h2 mat-dialog-title class="dialog-title-text">
+    Comment on
+    @if (data.componentType) {
+      <span class="dialog-component-type">{{ data.componentType }}</span>{{ ' ' }}
+    }
+    <code class="dialog-component-id">#{{ data.componentId }}</code>
+  </h2>
+</div>
+
+<mat-dialog-content class="dialog-content">
+  <p id="component-comment-helper" class="comment-helper-text">
+    This comment will be sent to Gemini with your next message as context for this component and its
+    children.
+  </p>
+  <textarea
+    class="comment-textarea"
+    rows="4"
+    cdkFocusInitial
+    [attr.maxlength]="maxCommentLength"
+    [ngModel]="commentText()"
+    (ngModelChange)="commentText.set($event)"
+    (keydown)="onKeyDown($event)"
+    [attr.aria-label]="'Comment for #' + data.componentId"
+    aria-describedby="component-comment-helper"
+    [placeholder]="'Add a comment for Gemini about #' + data.componentId + '...'"
+  ></textarea>
+</mat-dialog-content>
+
+<mat-dialog-actions align="end" class="dialog-actions">
+  @if (hasExistingComment) {
+    <button mat-button color="warn" type="button" class="delete-button" (click)="remove()">
+      <mat-icon aria-hidden="true">delete</mat-icon>
+      Remove
+    </button>
+  }
+  <span class="actions-spacer"></span>
+  <button mat-button type="button" class="cancel-button" (click)="cancel()">Cancel</button>
+  <button
+    mat-flat-button
+    color="primary"
+    type="button"
+    class="save-button"
+    [disabled]="isSaveDisabled()"
+    (click)="save()"
+  >
+    {{ hasExistingComment ? 'Save' : 'Add comment' }}
+  </button>
+</mat-dialog-actions>

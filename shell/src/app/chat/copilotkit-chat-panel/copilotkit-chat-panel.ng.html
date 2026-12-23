@@ -108,6 +108,11 @@
                 }
               </div>
             }
+            @if (
+              turn.role !== 'error' && turn.componentComments && turn.componentComments.length > 0
+            ) {
+              <a2ui-composer-bubble-comments-list [comments]="turn.componentComments" />
+            }
             @if (turn.isSnapshot) {
               @if (turn.thinking) {
                 <div class="thinking-block">
@@ -161,6 +166,7 @@
                       (click)="
                         retryPrompt(turn.originalPrompt || '', turn.attachments || [], {
                           promptId: turn.promptId,
+                          componentComments: turn.componentComments,
                         })
                       "
                     >
@@ -182,15 +188,17 @@
                 </div>
               }
               @if (message.role === 'user') {
-                <copilot-chat-user-message
-                  [message]="message"
-                  inputClass="composer-native-message"
-                  messageRendererClass="composer-user-text"
-                >
-                  <ng-template #toolbar>
-                    <copilot-chat-user-message-copy-button [content]="message.content" />
-                  </ng-template>
-                </copilot-chat-user-message>
+                @if (message.content || !turn.componentComments?.length) {
+                  <copilot-chat-user-message
+                    [message]="message"
+                    inputClass="composer-native-message"
+                    messageRendererClass="composer-user-text"
+                  >
+                    <ng-template #toolbar>
+                      <copilot-chat-user-message-copy-button [content]="message.content" />
+                    </ng-template>
+                  </copilot-chat-user-message>
+                }
               } @else {
                 <copilot-chat-assistant-message
                   [message]="message"
@@ -270,6 +278,15 @@
               </div>
             }
           </div>
+        }
+        @if (pendingCommentCount() > 0) {
+          <a2ui-composer-pending-comments-bar
+            [comments]="pendingComments()"
+            [disabled]="isLocked() || isReadingFiles()"
+            (selectComment)="focusCommentedComponent($event)"
+            (removeComment)="removePendingComment($event)"
+            (clearComments)="clearPendingComments()"
+          />
         }
         <div class="prompt-form-field">
           <textarea
@@ -433,7 +450,9 @@
                   isReadingFiles() ||
                   rendererSelection.isSwitching() ||
                   !isHandshakeComplete() ||
-                  (!userPrompt().trim() && attachedFiles().length === 0)
+                  (!userPrompt().trim() &&
+                    attachedFiles().length === 0 &&
+                    pendingCommentCount() === 0)
                 "
                 (click)="submitPrompt()"
                 title="Send prompt"

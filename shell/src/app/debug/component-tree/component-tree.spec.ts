@@ -18,8 +18,12 @@ import {TestKey} from '@angular/cdk/testing';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
 import {DOCUMENT, signal, WritableSignal} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {MatDialog} from '@angular/material/dialog';
+import {firstValueFrom} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {type HighlightComponentPayload, PreviewBridgeMessageType} from 'a2ui-bridge';
+import {ChatState} from '../../chat/chat-state/chat-state';
+import {ComponentComments} from '../../chat/component-comments/component-comments';
 import {StateSync} from '../../chat/state-sync/state-sync';
 import {ComposerPanelId, OpenPanelEvent} from '../../shell/composer-workspace/composer-panel-id';
 import {HostCommunication} from '../../shell/host-communication/host-communication';
@@ -27,6 +31,7 @@ import {CatalogManagement} from '../../storage/catalog-management/catalog-manage
 import {Catalog} from '../../storage/models/catalog-storage.model';
 import {formatJson} from '../../utils/json';
 import {ComponentTree} from './component-tree';
+import {ComponentCommentDialogHarness} from './component-comment-dialog/test/component-comment-dialog.harness';
 import {ComponentTreeHarness} from './test/component-tree.harness';
 
 const COMMON = 'https://a2ui.org/specification/v1_0/common_types.json#/$defs';
@@ -106,6 +111,7 @@ describe('ComponentTree', () => {
           useValue: {
             activeDraft,
             sessionResetNonce,
+            externalDraftNonce: signal(0),
             updateDraft: updateDraftSpy,
           },
         },
@@ -571,27 +577,33 @@ describe('ComponentTree', () => {
     });
 
     describe('keyboard navigation', () => {
-      it('sets roving tabindex and aria-level on tree rows', async () => {
+      it('sets roving tabindex, aria-level, and treegrid row/gridcell roles on tree rows', async () => {
         const rows = await harness.getRows();
 
         expect(rows.map(row => row.tabIndex)).toEqual([0, -1, -1, -1]);
         expect(rows.map(row => row.level)).toEqual([1, 2, 3, 3]);
+        expect(rows.map(row => ({role: row.role, gridcellCount: row.gridcellCount}))).toEqual([
+          {role: 'row', gridcellCount: 2},
+          {role: 'row', gridcellCount: 2},
+          {role: 'row', gridcellCount: 2},
+          {role: 'row', gridcellCount: 2},
+        ]);
       });
 
-      it('hides branch toggles from the accessibility tree without nesting interactive elements inside treeitems', async () => {
+      it('hides branch toggles from the accessibility tree without rendering them as interactive controls', async () => {
         const rows = await harness.getRows();
 
         expect(
           rows.map(row => ({
             id: row.id,
-            hasNestedInteractive: row.hasNestedInteractive,
+            toggleIsInteractive: row.toggleIsInteractive,
             toggleAriaHidden: row.toggleAriaHidden,
           })),
         ).toEqual([
-          {id: '#root', hasNestedInteractive: false, toggleAriaHidden: 'true'},
-          {id: '#modal', hasNestedInteractive: false, toggleAriaHidden: 'true'},
-          {id: '#open', hasNestedInteractive: false, toggleAriaHidden: null},
-          {id: '#body', hasNestedInteractive: false, toggleAriaHidden: null},
+          {id: '#root', toggleIsInteractive: false, toggleAriaHidden: 'true'},
+          {id: '#modal', toggleIsInteractive: false, toggleAriaHidden: 'true'},
+          {id: '#open', toggleIsInteractive: false, toggleAriaHidden: null},
+          {id: '#body', toggleIsInteractive: false, toggleAriaHidden: null},
         ]);
       });
 
@@ -1318,6 +1330,462 @@ describe('ComponentTree', () => {
       expect(mouseLeaveListener).toBeTypeOf('function');
       expect(removeSpy).toHaveBeenCalledWith('mousemove', mouseMoveListener);
       expect(removeSpy).toHaveBeenCalledWith('mouseleave', mouseLeaveListener);
+    });
+  });
+
+  describe('component comments', () => {
+    let componentComments: ComponentComments;
+    let chatState: ChatState;
+
+    beforeEach(() => {
+      mergedActiveCatalog.set(MERGED_CATALOG);
+      fixture.detectChanges();
+      componentComments = TestBed.inject(ComponentComments);
+      chatState = TestBed.inject(ChatState);
+    });
+
+    it('does not open a comment dialog when selecting a component row', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+
+      await harness.selectRow('#open');
+      fixture.detectChanges();
+
+      expect(await rootLoader.getAllHarnesses(ComponentCommentDialogHarness)).toEqual([]);
+      expect(await harness.getEditCommentAriaLabelForRow('#open')).toBe('Add comment on #open');
+    });
+
+    it('opens the comment dialog from the edit icon button without selecting the row', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+
+      const dialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+      expect(component.selected()).toBeNull();
+      expect(dispatchSpy).not.toHaveBeenCalled();
+      expect(await dialog.getTitleText()).toBe('Comment on Text #open');
+      expect(await dialog.hasDeleteButton()).toBe(false);
+      expect(await dialog.isSaveDisabled()).toBe(true);
+    });
+
+    it('saves a new comment from the dialog and updates the row indicator, label, and tooltip', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+      const dialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+
+      await dialog.setCommentText('Change text to Launch Modal');
+      fixture.detectChanges();
+      await dialog.clickSave();
+      fixture.detectChanges();
+
+      expect(await rootLoader.getAllHarnesses(ComponentCommentDialogHarness)).toEqual([]);
+      expect(componentComments.comments()).toEqual([
+        {
+          surfaceId: 's',
+          componentId: 'open',
+          componentType: 'Text',
+          text: 'Change text to Launch Modal',
+        },
+      ]);
+      expect(await harness.getEditCommentAriaLabelForRow('#open')).toBe('Edit comment on #open');
+      expect(await harness.getEditCommentIconForRow('#open')).toBe('comment');
+      expect(await harness.getEditCommentIconForRow('#root')).toBe('edit');
+      expect(
+        (await harness.getRows()).map(row => ({id: row.id, hasComment: row.hasComment})),
+      ).toEqual([
+        {id: '#root', hasComment: false},
+        {id: '#modal', hasComment: false},
+        {id: '#open', hasComment: true},
+        {id: '#body', hasComment: false},
+      ]);
+      expect(await harness.getTooltipText('#open')).toBe('Comment: Change text to Launch Modal');
+    });
+
+    it('does not select the row when pressing Enter or Space on the edit icon button', async () => {
+      const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+
+      await harness.pressKeyOnEditCommentForRow('#open', TestKey.ENTER);
+      await harness.pressKeyOnEditCommentForRow('#open', ' ');
+      fixture.detectChanges();
+
+      expect(component.selected()).toBeNull();
+      expect(dispatchSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns focus to the current row on ArrowLeft from the edit icon button without collapsing or jumping to the parent', async () => {
+      await harness.pressKeyOnEditCommentForRow('#modal', TestKey.LEFT_ARROW);
+      const focusedAfterParent = await harness.getFocusedRowId();
+      const modalExpanded = (await harness.getRows()).find(row => row.id === '#modal')?.expanded;
+
+      await harness.pressKeyOnEditCommentForRow('#open', TestKey.LEFT_ARROW);
+      const focusedAfterLeaf = await harness.getFocusedRowId();
+
+      expect(focusedAfterParent).toBe('#modal');
+      expect(modalExpanded).toBe(true);
+      expect(focusedAfterLeaf).toBe('#open');
+    });
+
+    it('does not expand a node or move focus on ArrowRight from the edit icon button', async () => {
+      await harness.pressKeyOnEditCommentForRow('#modal', TestKey.RIGHT_ARROW);
+      const focusedAfterExpanded = await harness.getFocusedRowId();
+
+      await harness.toggleRow('#modal');
+      await harness.pressKeyOnEditCommentForRow('#modal', TestKey.RIGHT_ARROW);
+      const focusedAfterCollapsed = await harness.getFocusedRowId();
+      const modalExpanded = (await harness.getRows()).find(row => row.id === '#modal')?.expanded;
+
+      expect(focusedAfterExpanded).toBeNull();
+      expect(focusedAfterCollapsed).toBeNull();
+      expect(modalExpanded).toBe(false);
+    });
+
+    it('pre-fills an existing comment in edit mode and discards edits on Cancel', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      componentComments.setComment({
+        surfaceId: 's',
+        componentId: 'open',
+        componentType: 'Text',
+        text: 'Original note',
+      });
+      fixture.detectChanges();
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+      const dialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+      const initialText = await dialog.getCommentText();
+      const hasDeleteButton = await dialog.hasDeleteButton();
+
+      await dialog.setCommentText('Discarded edit');
+      await dialog.clickCancel();
+      fixture.detectChanges();
+
+      expect(initialText).toBe('Original note');
+      expect(hasDeleteButton).toBe(true);
+      expect(componentComments.getComment('s', 'open')?.text).toBe('Original note');
+    });
+
+    it('updates an existing comment when Save is clicked in edit mode', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      componentComments.setComment({
+        surfaceId: 's',
+        componentId: 'open',
+        componentType: 'Text',
+        text: 'Original note',
+      });
+      fixture.detectChanges();
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+      const dialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+
+      await dialog.setCommentText('Updated note');
+      fixture.detectChanges();
+      await dialog.clickSave();
+      fixture.detectChanges();
+
+      expect(componentComments.comments()).toEqual([
+        {surfaceId: 's', componentId: 'open', componentType: 'Text', text: 'Updated note'},
+      ]);
+    });
+
+    it('removes an existing comment and clears the row indicator when Remove is clicked', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      componentComments.setComment({
+        surfaceId: 's',
+        componentId: 'open',
+        componentType: 'Text',
+        text: 'Original note',
+      });
+      fixture.detectChanges();
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+      const dialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+
+      await dialog.clickDelete();
+      fixture.detectChanges();
+
+      expect(componentComments.count()).toBe(0);
+      expect((await harness.getRows()).find(row => row.id === '#open')?.hasComment).toBe(false);
+      expect(await harness.getEditCommentIconForRow('#open')).toBe('edit');
+    });
+
+    it('shares one comment across occurrences of a shared component', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      activeDraft.set(
+        formatJson([
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 's',
+              catalogId: 'test-catalog',
+              components: [
+                {id: 'root', component: 'Column', children: ['shared', 'shared']},
+                {id: 'shared', component: 'Text', text: 'Shared'},
+              ],
+            },
+          },
+        ]),
+      );
+      fixture.detectChanges();
+
+      await harness.clickEditCommentForRow('#shared', 0);
+      fixture.detectChanges();
+      const firstDialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+      await firstDialog.setCommentText('Style both uses');
+      fixture.detectChanges();
+      await firstDialog.clickSave();
+      fixture.detectChanges();
+
+      const rows = await harness.getRows();
+      await harness.clickEditCommentForRow('#shared', 1);
+      fixture.detectChanges();
+      const secondDialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+
+      expect(componentComments.count()).toBe(1);
+      expect(rows.map(row => ({id: row.id, hasComment: row.hasComment}))).toEqual([
+        {id: '#root', hasComment: false},
+        {id: '#shared', hasComment: true},
+        {id: '#shared', hasComment: true},
+      ]);
+      expect(await secondDialog.getCommentText()).toBe('Style both uses');
+    });
+
+    it('disables edit comment buttons while a programmatic chat stream is active', async () => {
+      chatState.setProgrammaticStreamActive(true);
+      fixture.detectChanges();
+
+      expect(await harness.isEditCommentDisabledForRow('#open')).toBe(true);
+    });
+
+    it('ignores a dialog save if the session resets while the dialog is open', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+      const dialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+      await dialog.setCommentText('Stale session comment');
+      sessionResetNonce.update(count => count + 1);
+      fixture.detectChanges();
+
+      await dialog.clickSave();
+      fixture.detectChanges();
+
+      expect(await rootLoader.getAllHarnesses(ComponentCommentDialogHarness)).toEqual([]);
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('ignores a dialog save if a chat stream becomes active while the dialog is open', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+      const dialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+      await dialog.setCommentText('Locked stream comment');
+      chatState.setProgrammaticStreamActive(true);
+      fixture.detectChanges();
+
+      await dialog.clickSave();
+      fixture.detectChanges();
+
+      expect(await rootLoader.getAllHarnesses(ComponentCommentDialogHarness)).toEqual([]);
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('ignores a dialog save if comments are cleared while the dialog is open', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+      const dialog = await rootLoader.getHarness(ComponentCommentDialogHarness);
+      await dialog.setCommentText('Stale renderer comment');
+      componentComments.clearComments();
+      fixture.detectChanges();
+
+      await dialog.clickSave();
+      fixture.detectChanges();
+
+      expect(await rootLoader.getAllHarnesses(ComponentCommentDialogHarness)).toEqual([]);
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('closes an open comment dialog when the component tree is destroyed', async () => {
+      const dialogService = TestBed.inject(MatDialog);
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+      const [dialogRef] = dialogService.openDialogs;
+      const closed = firstValueFrom(dialogRef.afterClosed());
+
+      fixture.destroy();
+      const result = await closed;
+
+      expect(result).toBeUndefined();
+      expect(dialogService.openDialogs).toEqual([]);
+      expect(componentComments.count()).toBe(0);
+    });
+
+    it('does not open a second comment dialog while one is already open', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      await harness.clickEditCommentForRow('#open');
+      fixture.detectChanges();
+
+      await harness.clickEditCommentForRow('#body');
+      fixture.detectChanges();
+
+      const dialogs = await rootLoader.getAllHarnesses(ComponentCommentDialogHarness);
+      expect(dialogs.length).toBe(1);
+      expect(await dialogs[0].getTitleText()).toBe('Comment on Text #open');
+    });
+
+    it('keeps edit comment buttons in roving tabindex and updates the tab stop when an edit button is focused', async () => {
+      expect(await harness.getEditCommentTabIndexForRow('#root')).toBe(0);
+      expect(await harness.getEditCommentTabIndexForRow('#open')).toBe(-1);
+
+      await harness.focusEditCommentForRow('#open');
+      fixture.detectChanges();
+
+      expect(await harness.getTrees()).toEqual([
+        {
+          label: 'Surface s',
+          rowIds: ['#root', '#modal', '#open', '#body'],
+          tabStops: ['#open'],
+        },
+      ]);
+      expect(await harness.getEditCommentTabIndexForRow('#root')).toBe(-1);
+      expect(await harness.getEditCommentTabIndexForRow('#open')).toBe(0);
+    });
+
+    it('expands collapsed ancestors, selects, focuses, and scrolls the target component into view on selectionRequests$ without opening the dialog', async () => {
+      const rootLoader = TestbedHarnessEnvironment.documentRootLoader(fixture);
+      const scrollSpy = vi.fn();
+      const originalDescriptor = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        'scrollIntoView',
+      );
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+        configurable: true,
+        writable: true,
+        value: scrollSpy,
+      });
+
+      try {
+        await harness.toggleRow('#modal');
+        fixture.detectChanges();
+
+        componentComments.requestSelectComponent('s', 'open');
+        fixture.detectChanges();
+
+        expect(await harness.getRowIds()).toEqual(['#root', '#modal', '#open', '#body']);
+        expect(component.selected()?.id).toBe('open');
+        expect((await harness.getRows()).find(row => row.id === '#open')?.selected).toBe(true);
+        expect(await harness.getFocusedRowId()).toBe('#open');
+        expect(scrollSpy).toHaveBeenCalledWith({block: 'nearest'});
+        expect(await rootLoader.getAllHarnesses(ComponentCommentDialogHarness)).toEqual([]);
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalDescriptor);
+        } else {
+          delete (HTMLElement.prototype as {scrollIntoView?: unknown}).scrollIntoView;
+        }
+      }
+    });
+
+    function stubAnimationFrames(view: Window): () => void {
+      const pendingFrames = new Map<number, FrameRequestCallback>();
+      let nextFrameId = 1;
+      vi.spyOn(view, 'requestAnimationFrame').mockImplementation(callback => {
+        const id = nextFrameId++;
+        pendingFrames.set(id, callback);
+        return id;
+      });
+      vi.spyOn(view, 'cancelAnimationFrame').mockImplementation(id => {
+        pendingFrames.delete(id);
+      });
+      return () => {
+        const callbacks = Array.from(pendingFrames.values());
+        pendingFrames.clear();
+        for (const callback of callbacks) {
+          callback(0);
+        }
+      };
+    }
+
+    it('retries focusing the selected row on the next animation frame when initial focus is blocked', async () => {
+      const originalFocus = HTMLElement.prototype.focus;
+      let blockedAttempts = 1;
+      vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+        this: HTMLElement,
+        options?: FocusOptions,
+      ) {
+        if (blockedAttempts > 0) {
+          blockedAttempts--;
+          return;
+        }
+        originalFocus.call(this, options);
+      });
+      const flushAnimationFrame = stubAnimationFrames(TestBed.inject(DOCUMENT).defaultView!);
+
+      componentComments.requestSelectComponent('s', 'open');
+      fixture.detectChanges();
+
+      expect(await harness.getFocusedRowId()).toBeNull();
+
+      flushAnimationFrame();
+
+      expect(await harness.getFocusedRowId()).toBe('#open');
+    });
+
+    it('cancels a pending focus retry frame when the component is destroyed', () => {
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(() => {});
+      const flushAnimationFrame = stubAnimationFrames(TestBed.inject(DOCUMENT).defaultView!);
+
+      componentComments.requestSelectComponent('s', 'open');
+      fixture.detectChanges();
+      fixture.destroy();
+      flushAnimationFrame();
+
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('combines node status text with comment text in the row tooltip', async () => {
+      activeDraft.set(
+        formatJson([
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 's',
+              catalogId: 'primary-catalog',
+              components: [
+                {id: 'root', component: 'Column', children: ['ghost', 'shared', 'shared']},
+                {id: 'shared', component: 'Text', text: 'Shared'},
+              ],
+            },
+          },
+        ]),
+      );
+      componentComments.setComment({
+        surfaceId: 's',
+        componentId: 'ghost',
+        componentType: null,
+        text: 'Define missing ghost component',
+      });
+      componentComments.setComment({
+        surfaceId: 's',
+        componentId: 'shared',
+        componentType: 'Text',
+        text: 'Highlight shared label',
+      });
+      fixture.detectChanges();
+
+      expect(await harness.getTooltipText('#ghost')).toBe(
+        'Component "ghost" is not defined in this surface.\nComment: Define missing ghost component',
+      );
+      expect(await harness.getTooltipText('#shared')).toBe(
+        '"shared" is referenced from more than one place.\nComment: Highlight shared label',
+      );
+    });
+
+    it('leaves selection unchanged when a selection request targets a removed component', () => {
+      componentComments.requestSelectComponent('s', 'removed_component');
+      fixture.detectChanges();
+
+      expect(component.selected()).toBeNull();
     });
   });
 });

@@ -23,6 +23,8 @@ import {MatIconModule} from '@angular/material/icon';
 import {MatInputModule} from '@angular/material/input';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
 import {RouterLink} from '@angular/router';
+import {BubbleCommentsList} from '../component-comments/bubble-comments-list/bubble-comments-list';
+import {PendingCommentsBar} from '../component-comments/pending-comments-bar/pending-comments-bar';
 import {AutoScroll, ChatPanelBase} from './chat-panel-base';
 
 /**
@@ -44,6 +46,8 @@ import {AutoScroll, ChatPanelBase} from './chat-panel-base';
     MatDialogModule,
     RouterLink,
     AutoScroll,
+    BubbleCommentsList,
+    PendingCommentsBar,
   ],
   templateUrl: './chat-panel.ng.html',
   styleUrl: './chat-panel.scss',

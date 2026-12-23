@@ -359,4 +359,24 @@ a2ui-composer-chat-panel {
   .bubble-attachment-icon {
     color: var(--mat-sys-primary);
   }
+
+  a2ui-composer-pending-comments-bar {
+    margin-bottom: 10px;
+    --pending-comments-bar-radius: 12px;
+    --pending-comments-control-radius: 6px;
+    --pending-comments-item-radius: 8px;
+  }
+
+  a2ui-composer-bubble-comments-list {
+    --bubble-comment-card-padding: 6px 10px;
+    --bubble-comment-card-radius: 10px;
+    --bubble-comment-card-border-color: var(--mat-sys-outline-variant);
+    --bubble-comment-card-background: var(--mat-sys-surface-container-low);
+    --bubble-comment-target-color: var(--mat-sys-on-surface-variant);
+    --bubble-comment-target-opacity: 1;
+    --bubble-comment-icon-color: var(--mat-sys-primary);
+    --bubble-comment-type-color: var(--mat-sys-on-surface);
+    --bubble-comment-id-color: var(--mat-sys-primary);
+    --bubble-comment-text-color: var(--mat-sys-on-surface);
+  }
 }

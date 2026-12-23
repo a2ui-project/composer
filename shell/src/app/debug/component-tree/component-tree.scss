@@ -26,6 +26,10 @@
   font-family: Roboto, 'Helvetica Neue', sans-serif;
   font-size: 13px;
   color: var(--mat-sys-on-surface);
+
+  &:has(.surface) {
+    min-width: max-content;
+  }
 }
 
 code {
@@ -64,13 +68,23 @@ code {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 24px;
-  padding-right: 12px;
+  min-height: 28px;
+  padding-inline-end: 4px;
   cursor: pointer;
   white-space: nowrap;
 
+  &.has-comment .tree-action-cell,
+  &:focus-visible .tree-action-cell,
+  &:has(:focus-visible) .tree-action-cell {
+    background: var(--mat-sys-surface);
+  }
+
   &:hover {
     background: var(--mat-sys-surface-container-high);
+
+    .tree-action-cell {
+      background: var(--mat-sys-surface-container-high);
+    }
   }
 
   &:focus-visible {
@@ -78,12 +92,24 @@ code {
     outline-offset: -2px;
   }
 
+  &.has-comment .edit-comment-button {
+    color: var(--mat-sys-primary);
+  }
+
   &.selected {
     background: var(--mat-sys-secondary-container);
     color: var(--mat-sys-on-secondary-container);
 
+    &.has-comment .tree-action-cell,
+    &:hover .tree-action-cell,
+    &:focus-visible .tree-action-cell,
+    &:has(:focus-visible) .tree-action-cell {
+      background: var(--mat-sys-secondary-container);
+    }
+
     .via,
-    .id {
+    .id,
+    .edit-comment-button {
       color: var(--mat-sys-on-secondary-container);
     }
 
@@ -97,6 +123,22 @@ code {
   &.cycle .type {
     color: var(--mat-sys-error);
   }
+}
+
+.tree-node-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 0 auto;
+}
+
+.tree-action-cell {
+  position: sticky;
+  inset-inline-end: 4px;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 50%;
 }
 
 .toggle,
@@ -141,5 +183,36 @@ code {
   &.warn {
     background: var(--mat-sys-tertiary-container);
     color: var(--mat-sys-on-tertiary-container);
+  }
+}
+
+.edit-comment-button {
+  --mat-icon-button-state-layer-size: 24px;
+  --mat-icon-button-touch-target-display: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--mat-sys-on-surface-variant);
+  opacity: 0;
+  transition: opacity 0.15s ease-in-out;
+
+  .tree-row.has-comment &,
+  .tree-row:hover &,
+  .tree-row:focus-visible &,
+  &:focus-visible {
+    opacity: 1;
+
+    &:disabled {
+      opacity: 0.38;
+    }
+  }
+
+  mat-icon {
+    font-size: 15px;
+    width: 15px;
+    height: 15px;
   }
 }

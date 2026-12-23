@@ -32,7 +32,7 @@
       </div>
 
       @if (tree.root; as root) {
-        <div role="tree" [attr.aria-label]="'Surface ' + tree.surfaceId">
+        <div role="treegrid" [attr.aria-label]="'Surface ' + tree.surfaceId">
           <ng-container
             [ngTemplateOutlet]="nodeTemplate"
             [ngTemplateOutletContext]="{$implicit: root, surfaceId: tree.surfaceId, depth: 0}"
@@ -45,7 +45,7 @@
       @if (tree.unreachable.length > 0) {
         <div class="unreachable-header">Not reachable from <code>root</code></div>
         <div
-          role="tree"
+          role="treegrid"
           [attr.aria-label]="'Surface ' + tree.surfaceId + ', not reachable from root'"
         >
           @for (node of tree.unreachable; track node.key) {
@@ -67,26 +67,31 @@
   let-depth="depth"
   let-parentRow="parentRow"
 >
+  @let rowMeta = rowMetaBySurface().get(surfaceId)?.get(node.key);
+  @let hasComment = rowMeta?.hasComment ?? false;
+  @let tabIndex = tabIndexFor(surfaceId, node);
   <div
     #row
+    #rowTooltip="matTooltip"
     class="tree-row"
-    role="treeitem"
+    role="row"
     [attr.aria-level]="depth + 1"
-    [tabindex]="tabIndexFor(surfaceId, node)"
+    [tabindex]="tabIndex"
     [attr.aria-expanded]="node.children.length > 0 ? isExpanded(node) : null"
     [attr.aria-selected]="isSelected(surfaceId, node)"
     [class.selected]="isSelected(surfaceId, node)"
+    [class.has-comment]="hasComment"
     [class.missing]="node.status === 'missing'"
     [class.cycle]="node.status === 'cycle'"
-    [style.padding-left.px]="8 + depth * 16"
-    [matTooltip]="tooltipFor(node)"
+    [style.padding-inline-start.px]="8 + depth * 16"
+    [matTooltip]="rowMeta?.tooltip ?? ''"
     matTooltipPosition="above"
     matTooltipClass="component-tree-tooltip"
     [matTooltipShowDelay]="250"
     (mouseenter)="onHover(surfaceId, node, $event)"
     (mouseleave)="onHoverEnd(surfaceId, node)"
-    (focus)="onFocus(surfaceId, node)"
-    (blur)="onBlur(surfaceId, node)"
+    (focusin)="onFocus(surfaceId, node)"
+    (focusout)="onBlur(surfaceId, node, $event)"
     (click)="selectNode(surfaceId, node, $event)"
     (keydown.enter)="selectNode(surfaceId, node, $event)"
     (keydown.space)="selectNode(surfaceId, node, $event)"
@@ -97,30 +102,54 @@
     (keydown.home)="focusFirstNode($event)"
     (keydown.end)="focusLastNode($event)"
   >
-    @if (node.children.length > 0) {
-      <span class="toggle" aria-hidden="true" (click)="toggle(node, $event)">
-        {{ isExpanded(node) ? '▾' : '▸' }}
-      </span>
-    } @else {
-      <span class="toggle-spacer"></span>
-    }
-    @if (node.via) {
-      <span class="via">{{ node.via }}:</span>
-    }
-    <span class="type">{{ node.type ?? '?' }}</span>
-    <span class="id">#{{ node.id }}</span>
-    @if (node.template !== null) {
-      <span class="badge">each {{ node.template || 'item' }}</span>
-    }
-    @if (node.shared) {
-      <span class="badge">shared</span>
-    }
-    @if (node.status === 'missing') {
-      <span class="badge error">missing</span>
-    }
-    @if (node.status === 'cycle') {
-      <span class="badge error">cycle</span>
-    }
+    <span class="tree-node-cell" role="gridcell">
+      @if (node.children.length > 0) {
+        <span class="toggle" aria-hidden="true" (click)="toggle(node, $event)">
+          {{ isExpanded(node) ? '▾' : '▸' }}
+        </span>
+      } @else {
+        <span class="toggle-spacer"></span>
+      }
+      @if (node.via) {
+        <span class="via">{{ node.via }}:</span>
+      }
+      <span class="type">{{ node.type ?? '?' }}</span>
+      <span class="id">#{{ node.id }}</span>
+      @if (node.template !== null) {
+        <span class="badge">each {{ node.template || 'item' }}</span>
+      }
+      @if (node.shared) {
+        <span class="badge">shared</span>
+      }
+      @if (node.status === 'missing') {
+        <span class="badge error">missing</span>
+      }
+      @if (node.status === 'cycle') {
+        <span class="badge error">cycle</span>
+      }
+    </span>
+    <span class="tree-action-cell" role="gridcell">
+      <button
+        mat-icon-button
+        type="button"
+        class="edit-comment-button"
+        [tabIndex]="tabIndex"
+        [disabled]="isLocked()"
+        [attr.aria-label]="
+          hasComment ? 'Edit comment on #' + node.id : 'Add comment on #' + node.id
+        "
+        [matTooltip]="hasComment ? 'Edit comment' : 'Add comment'"
+        (mouseenter)="rowTooltip.hide()"
+        (focus)="rowTooltip.hide()"
+        (click)="openCommentDialog(surfaceId, node, $event)"
+        (keydown.enter)="$event.stopPropagation()"
+        (keydown.space)="$event.stopPropagation()"
+        (keydown.arrowLeft)="$event.preventDefault(); $event.stopPropagation(); row.focus()"
+        (keydown.arrowRight)="$event.preventDefault(); $event.stopPropagation()"
+      >
+        <mat-icon aria-hidden="true">{{ hasComment ? 'comment' : 'edit' }}</mat-icon>
+      </button>
+    </span>
   </div>
   @if (isExpanded(node)) {
     @for (child of node.children; track child.key) {

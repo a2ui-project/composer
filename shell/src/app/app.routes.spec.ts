@@ -78,6 +78,7 @@ class MockChatCoordinator {
 class MockStateSync {
   readonly activeDraft = signal('{}');
   readonly sessionResetNonce = signal(0);
+  readonly externalDraftNonce = signal(0);
   updateDraft = vi.fn();
   hydrateActiveDraft = vi.fn(() => '{}');
   syncCatalogDraft = vi.fn();
