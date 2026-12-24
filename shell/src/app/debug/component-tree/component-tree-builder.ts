@@ -373,13 +373,15 @@ function collect(
       return;
     }
     const template = asRecord(value);
-    if (template && typeof template['componentId'] === 'string') {
-      out.push({
-        id: template['componentId'],
-        via: label,
-        template: typeof template['path'] === 'string' ? template['path'] : '',
-      });
-    }
+    if (!template || !Object.hasOwn(template, 'componentId')) return;
+    const templateComponentId = template['componentId'];
+    if (typeof templateComponentId !== 'string') return;
+    const templatePath = Object.hasOwn(template, 'path') ? template['path'] : undefined;
+    out.push({
+      id: templateComponentId,
+      via: label,
+      template: typeof templatePath === 'string' ? templatePath : '',
+    });
     return;
   }
   const segment = path[index];
@@ -391,7 +393,7 @@ function collect(
     return;
   }
   const record = asRecord(value);
-  if (!record || !(segment in record)) return;
+  if (!record || !Object.hasOwn(record, segment)) return;
   collect(record[segment], path, index + 1, label ? `${label}.${segment}` : segment, kind, out);
 }
 

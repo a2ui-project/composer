@@ -347,7 +347,7 @@ describe('buildComponentTrees', () => {
     expect(tree.unreachable).toEqual([]);
   });
 
-  it('ignores inherited prototype properties on catalog components and definitions', () => {
+  it('ignores inherited prototype properties on catalog schemas and component records', () => {
     const inheritedDefs = Object.create({
       InheritedSlot: {properties: {secret: {$ref: `${COMMON}/ComponentId`}}},
     }) as Record<string, Record<string, unknown>>;
@@ -355,6 +355,7 @@ describe('buildComponentTrees', () => {
       catalogId: 'proto-guard',
       components: {
         Column: {properties: {children: {$ref: `${COMMON}/ChildList`}}},
+        Card: {properties: {child: {$ref: `${COMMON}/ComponentId`}}},
         UsesDefsProto: {$ref: '#/$defs/InheritedSlot'},
         UsesDefinitionsProto: {$ref: '#/definitions/InheritedSlot'},
         Text: {properties: {text: {type: 'string'}}},
@@ -362,18 +363,45 @@ describe('buildComponentTrees', () => {
       $defs: inheritedDefs,
       definitions: inheritedDefs,
     };
+    const protoChildComp = Object.assign(Object.create({child: 'hiddenC'}), {
+      id: 'protoChildComp',
+      component: 'Card',
+    }) as Record<string, unknown>;
+    const protoTemplateComp = {
+      id: 'protoTemplateComp',
+      component: 'Column',
+      children: Object.create({componentId: 'hiddenD', path: '/items'}),
+    };
+    const protoTemplatePathComp = {
+      id: 'protoTemplatePathComp',
+      component: 'Column',
+      children: Object.assign(Object.create({path: '/inherited'}), {componentId: 'templateLeaf'}),
+    };
     const messages = surface([
       {
         id: 'root',
         component: 'Column',
-        children: ['constructorComp', 'defsComp', 'definitionsComp'],
+        children: [
+          'constructorComp',
+          'defsComp',
+          'definitionsComp',
+          'protoChildComp',
+          'protoTemplateComp',
+          'protoTemplatePathComp',
+        ],
       },
       {id: 'constructorComp', component: 'constructor', child: 'fallbackLeaf'},
       {id: 'fallbackLeaf', component: 'Text'},
       {id: 'defsComp', component: 'UsesDefsProto', secret: 'hiddenA'},
       {id: 'definitionsComp', component: 'UsesDefinitionsProto', secret: 'hiddenB'},
+      protoChildComp,
+      protoTemplateComp,
+      protoTemplatePathComp,
+      {id: 'templateLeaf', component: 'Text'},
       {id: 'hiddenA', component: 'Text'},
       {id: 'hiddenB', component: 'Text'},
+      {id: 'hiddenC', component: 'Text'},
+      {id: 'hiddenD', component: 'Text'},
     ]);
 
     const [tree] = buildComponentTrees(messages, catalog);
@@ -384,8 +412,17 @@ describe('buildComponentTrees', () => {
       '    child:Text#fallbackLeaf',
       '  children:UsesDefsProto#defsComp',
       '  children:UsesDefinitionsProto#definitionsComp',
+      '  children:Card#protoChildComp',
+      '  children:Column#protoTemplateComp',
+      '  children:Column#protoTemplatePathComp',
+      '    children:Text#templateLeaf [each ]',
     ]);
-    expect(tree.unreachable.map(node => node.id)).toEqual(['hiddenA', 'hiddenB']);
+    expect(tree.unreachable.map(node => node.id)).toEqual([
+      'hiddenA',
+      'hiddenB',
+      'hiddenC',
+      'hiddenD',
+    ]);
   });
 
   it('memoizes discovered reference slots across repeated calls with the same catalog', () => {
