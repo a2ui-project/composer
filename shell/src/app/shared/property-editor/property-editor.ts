@@ -33,7 +33,6 @@ import {NgTemplateOutlet} from '@angular/common';
 import {FormsModule} from '@angular/forms';
 import {Subject} from 'rxjs';
 import {debounceTime} from 'rxjs/operators';
-import {MatInputModule} from '@angular/material/input';
 import {MatSlideToggleModule} from '@angular/material/slide-toggle';
 import {MatButtonModule} from '@angular/material/button';
 import {MatIconModule} from '@angular/material/icon';
@@ -97,14 +96,7 @@ interface JsonFieldError {
 @Component({
   selector: 'a2ui-composer-property-editor',
   standalone: true,
-  imports: [
-    NgTemplateOutlet,
-    FormsModule,
-    MatInputModule,
-    MatSlideToggleModule,
-    MatButtonModule,
-    MatIconModule,
-  ],
+  imports: [NgTemplateOutlet, FormsModule, MatSlideToggleModule, MatButtonModule, MatIconModule],
   templateUrl: './property-editor.ng.html',
   styleUrl: './property-editor.scss',
 })

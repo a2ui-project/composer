@@ -290,6 +290,14 @@ export class PropertyEditorHarness extends ComponentHarness {
   }
 
   /**
+   * Returns the `aria-required` attribute of a property's form control, if set.
+   */
+  async getPropertyAriaRequired(name: string): Promise<string | null> {
+    const control = await this.locatorForOptional(`[data-property="${name}"]`)();
+    return control ? control.getAttribute('aria-required') : null;
+  }
+
+  /**
    * Reads the DOM `id` of a property's inline error element, if rendered.
    */
   async getPropertyErrorId(name: string): Promise<string | null> {

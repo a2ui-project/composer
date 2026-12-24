@@ -122,6 +122,7 @@
     <select
       [id]="idPrefix + pathKey"
       [attr.aria-label]="label"
+      [attr.aria-required]="required || null"
       [attr.data-property]="pathKey"
       [ngModel]="value ?? null"
       (ngModelChange)="editAtPath(path, $event ?? undefined)"
@@ -145,10 +146,10 @@
     ></mat-slide-toggle>
   } @else if (control.kind === 'number') {
     <input
-      matInput
       type="number"
       [id]="idPrefix + pathKey"
       [attr.aria-label]="label"
+      [attr.aria-required]="required || null"
       [attr.data-property]="pathKey"
       [placeholder]="required ? '' : 'Not set'"
       [ngModel]="value ?? null"
@@ -158,10 +159,10 @@
     />
   } @else if (control.kind === 'string') {
     <input
-      matInput
       type="text"
       [id]="idPrefix + pathKey"
       [attr.aria-label]="label"
+      [attr.aria-required]="required || null"
       [attr.data-property]="pathKey"
       [placeholder]="required ? '' : 'Not set'"
       [ngModel]="value ?? ''"
@@ -260,6 +261,7 @@
         spellcheck="false"
         [id]="idPrefix + pathKey"
         [attr.aria-label]="label + ' (JSON)'"
+        [attr.aria-required]="required || null"
         [attr.data-property]="pathKey"
         [placeholder]="required ? '' : 'Not set'"
         [value]="jsonFieldErrors().get(pathKey)?.text ?? formatJson(value)"

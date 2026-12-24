@@ -1010,6 +1010,48 @@ describe('PropertyEditor Component', () => {
     expect(await harness.getPropertyLabelFor('settings.compact')).toBeNull();
   });
 
+  it('sets aria-required only on required select, number, text, and JSON controls', async () => {
+    catalogManagementMock.activeCatalog.set({
+      ...basicCatalog,
+      components: {
+        ...basicCatalog.components,
+        RequiredCard: {
+          type: 'object',
+          required: ['component', 'reqEnum', 'reqNum', 'reqText', 'reqJson'],
+          properties: {
+            component: {const: 'RequiredCard'},
+            reqEnum: {type: 'string', enum: ['a', 'b']},
+            optEnum: {type: 'string', enum: ['a', 'b']},
+            reqNum: {type: 'number'},
+            optNum: {type: 'number'},
+            reqText: {type: 'string'},
+            optText: {type: 'string'},
+            reqJson: {type: 'object', additionalProperties: true},
+            optJson: {type: 'object', additionalProperties: true},
+          },
+        },
+      },
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'card-1',
+      component: 'RequiredCard',
+      reqEnum: 'a',
+      reqNum: 1,
+      reqText: 'hello',
+      reqJson: {k: 1},
+    });
+    fixture.detectChanges();
+
+    expect(await harness.getPropertyAriaRequired('reqEnum')).toBe('true');
+    expect(await harness.getPropertyAriaRequired('optEnum')).toBeNull();
+    expect(await harness.getPropertyAriaRequired('reqNum')).toBe('true');
+    expect(await harness.getPropertyAriaRequired('optNum')).toBeNull();
+    expect(await harness.getPropertyAriaRequired('reqText')).toBe('true');
+    expect(await harness.getPropertyAriaRequired('optText')).toBeNull();
+    expect(await harness.getPropertyAriaRequired('reqJson')).toBe('true');
+    expect(await harness.getPropertyAriaRequired('optJson')).toBeNull();
+  });
+
   it('restores focus to the text input when removing an optional text property', async () => {
     fixture.componentInstance.componentChange.subscribe(updated => {
       fixture.componentRef.setInput('component', updated);
