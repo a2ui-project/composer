@@ -25,6 +25,7 @@ import {
   describeUneditableValue,
   matchesSimpleSchema,
   resolvePropertyControl,
+  setDeepPropertyValue,
 } from './property-control';
 import {PropertyEditorHarness} from './test/property-editor.harness';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
@@ -855,6 +856,114 @@ describe('PropertyEditor Component', () => {
     );
   });
 
+  it('strips prototype-pollution keys from JSON property edits', async () => {
+    catalogManagementMock.activeCatalog.set(jsonCatalog);
+    const componentChanges: Array<Record<string, unknown>> = [];
+    fixture.componentInstance.componentChange.subscribe(updatedComponent =>
+      componentChanges.push(updatedComponent),
+    );
+    fixture.componentRef.setInput('component', {
+      id: 'action-1',
+      component: 'ActionBox',
+      count: 5,
+      config: {},
+    });
+    fixture.detectChanges();
+
+    await harness.editJsonProperty(
+      'config',
+      '{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"safe":{"__proto__":{"nested":true},"ok":1}}',
+    );
+
+    expect(componentChanges).toHaveLength(1);
+    const config = componentChanges[0]['config'] as Record<string, unknown>;
+    expect(config).toEqual({safe: {ok: 1}});
+    expect(Object.getPrototypeOf(config)).toBe(Object.prototype);
+    expect(Object.hasOwn(config, '__proto__')).toBe(false);
+    expect(Object.hasOwn(config, 'constructor')).toBe(false);
+    expect(Object.hasOwn(config, 'prototype')).toBe(false);
+    expect(Object.hasOwn(config['safe'] as Record<string, unknown>, '__proto__')).toBe(false);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+
+  it('strips prototype-pollution keys when duplicating an existing array item', async () => {
+    const componentChanges: Array<Record<string, unknown>> = [];
+    fixture.componentInstance.componentChange.subscribe(updatedComponent =>
+      componentChanges.push(updatedComponent),
+    );
+    const pollutedOption = JSON.parse(
+      '{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"label":"Small","value":"s"}',
+    ) as Record<string, unknown>;
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [pollutedOption],
+      value: ['s'],
+    });
+    fixture.detectChanges();
+
+    await harness.addArrayItem('options');
+
+    expect(componentChanges).toHaveLength(1);
+    const options = componentChanges[0]['options'] as Array<Record<string, unknown>>;
+    expect(options).toHaveLength(2);
+    expect(options[1]).toEqual({label: 'Small', value: 's'});
+    expect(Object.getPrototypeOf(options[1])).toBe(Object.prototype);
+    expect(Object.hasOwn(options[1], '__proto__')).toBe(false);
+    expect(Object.hasOwn(options[1], 'constructor')).toBe(false);
+    expect(Object.hasOwn(options[1], 'prototype')).toBe(false);
+  });
+
+  it('omits prototype-pollution keys and ignores inherited schema, value, and error properties', async () => {
+    catalogManagementMock.activeCatalog.set({
+      ...basicCatalog,
+      components: {
+        ...basicCatalog.components,
+        ProtoNamed: {
+          type: 'object',
+          properties: {
+            component: {const: 'ProtoNamed'},
+            valueOf: {type: 'string'},
+            config: {
+              type: 'object',
+              properties: {
+                valueOf: {type: 'string'},
+              },
+            },
+          },
+        },
+      },
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'custom-1',
+      component: 'ProtoNamed',
+      toString: 'hello',
+      config: {},
+      label: 'Ok',
+    });
+    fixture.componentRef.setInput('properties', [
+      {name: '__proto__', description: '', type: 'string', required: false},
+      {name: 'constructor', description: '', type: 'string', required: false},
+      {name: 'prototype', description: '', type: 'string', required: false},
+      {name: 'toString', description: '', type: 'string', required: false},
+      {name: 'valueOf', description: '', type: 'string', required: false},
+      {name: 'config', description: '', type: 'object', required: false},
+      {name: 'label', description: '', type: 'string', required: false},
+    ]);
+    fixture.detectChanges();
+
+    expect(await harness.getPropertyNames()).toEqual(['toString', 'valueOf', 'config', 'label']);
+    expect(await harness.getPropertyControlKind('toString')).toBe('text');
+    expect(await harness.getPropertyError('toString')).toBeNull();
+    expect(await harness.getPropertyControlKind('valueOf')).toBe('text');
+    expect(await harness.getPropertyNote('valueOf')).toBeNull();
+    expect(await harness.canRemoveProperty('valueOf')).toBe(false);
+    expect(await harness.getPropertyError('valueOf')).toBeNull();
+    expect(await harness.getPropertyControlKind('config.valueOf')).toBe('text');
+    expect(await harness.getPropertyNote('config.valueOf')).toBeNull();
+    expect(await harness.getPropertyValue('config.valueOf')).toBe('');
+  });
+
   it('ignores clearing a required number when disabled', async () => {
     catalogManagementMock.activeCatalog.set(jsonCatalog);
     const statusSpy = vi.fn();
@@ -1357,6 +1466,28 @@ describe('resolvePropertyControl', () => {
       'chips',
     ]);
   });
+
+  it('skips prototype-pollution keys when resolving schema or inferred object properties', () => {
+    const schemaWithProtoKeys = JSON.parse(
+      '{"type":"object","properties":{"__proto__":{"type":"string"},"constructor":{"type":"string"},"prototype":{"type":"string"},"label":{"type":"string"}}}',
+    ) as CatalogComponentSchema;
+    const fromSchema = resolvePropertyControl(schemaWithProtoKeys);
+    expect(fromSchema.kind).toBe('object');
+    expect(fromSchema.properties?.map(prop => prop.name)).toEqual(['label']);
+
+    const inferredWithSafeKey = resolvePropertyControl(
+      undefined,
+      JSON.parse('{"__proto__":{"polluted":true},"constructor":"bad","label":"Hi"}'),
+    );
+    expect(inferredWithSafeKey.kind).toBe('object');
+    expect(inferredWithSafeKey.properties?.map(prop => prop.name)).toEqual(['label']);
+
+    const inferredOnlyProtoKeys = resolvePropertyControl(
+      undefined,
+      JSON.parse('{"__proto__":{"polluted":true}}'),
+    );
+    expect(inferredOnlyProtoKeys.kind).toBe('json');
+  });
 });
 
 describe('createDefaultPropertyValue', () => {
@@ -1379,6 +1510,46 @@ describe('createDefaultPropertyValue', () => {
         ],
       }),
     ).toEqual({label: '', context: {}});
+  });
+
+  it('skips prototype-pollution keys when creating default object values', () => {
+    const result = createDefaultPropertyValue({
+      kind: 'object',
+      options: [],
+      properties: [
+        {name: '__proto__', required: false, control: {kind: 'json', options: []}},
+        {name: 'constructor', required: false, control: {kind: 'string', options: []}},
+        {name: 'prototype', required: false, control: {kind: 'string', options: []}},
+        {name: 'label', required: true, control: {kind: 'string', options: []}},
+      ],
+    }) as Record<string, unknown>;
+
+    expect(result).toEqual({label: ''});
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    expect(Object.hasOwn(result, '__proto__')).toBe(false);
+    expect(Object.hasOwn(result, 'constructor')).toBe(false);
+    expect(Object.hasOwn(result, 'prototype')).toBe(false);
+  });
+});
+
+describe('setDeepPropertyValue', () => {
+  it('ignores writes targeting prototype-pollution path segments without mutating prototypes', () => {
+    const initial = {nested: {label: 'Safe'}};
+
+    const protoResult = setDeepPropertyValue(initial, ['__proto__'], {polluted: true});
+    const nestedProtoResult = setDeepPropertyValue(initial, ['nested', '__proto__'], {
+      polluted: true,
+    });
+    const constructorResult = setDeepPropertyValue(initial, ['constructor'], 'bad');
+    const prototypeResult = setDeepPropertyValue(initial, ['prototype'], 'bad');
+
+    expect(protoResult).toBe(initial);
+    expect(nestedProtoResult).toBe(initial);
+    expect(constructorResult).toBe(initial);
+    expect(prototypeResult).toBe(initial);
+    expect(Object.getPrototypeOf(initial)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(initial.nested)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
   });
 });
 

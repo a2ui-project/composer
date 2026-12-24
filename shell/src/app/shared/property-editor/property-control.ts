@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import {isPrototypePollutionKey} from 'a2ui-bridge';
 import {CatalogComponentSchema} from '../../storage/models/catalog-storage.model';
 import {
   describeAnyDynamicValue,
@@ -152,6 +153,9 @@ export function createDefaultPropertyValue(control: PropertyControl | undefined)
     case 'object': {
       const result: Record<string, unknown> = {};
       for (const prop of control.properties ?? []) {
+        if (isPrototypePollutionKey(prop.name)) {
+          continue;
+        }
         result[prop.name] = createDefaultPropertyValue(prop.control);
       }
       return result;
@@ -217,16 +221,21 @@ function inferControlFromValue(
           : {kind: 'string', options: []},
     };
   }
-  if (isRecord(value) && !isAnyDynamicValue(value) && Object.keys(value).length > 0) {
-    return {
-      kind: 'object',
-      options: [],
-      properties: Object.entries(value).map(([name, subValue]) => ({
+  if (isRecord(value) && !isAnyDynamicValue(value)) {
+    const properties = Object.entries(value)
+      .filter(([name]) => !isPrototypePollutionKey(name))
+      .map(([name, subValue]) => ({
         name,
         required: false,
         control: inferControlFromValue(subValue, visited),
-      })),
-    };
+      }));
+    if (properties.length > 0) {
+      return {
+        kind: 'object',
+        options: [],
+        properties,
+      };
+    }
   }
   const type = typeof value;
   return type === 'string' || type === 'number' || type === 'boolean'
@@ -256,6 +265,9 @@ function resolveObjectProperties(
   const recordValue = isRecord(value) ? value : undefined;
   const properties: ObjectProperty[] = [];
   for (const [name, propSchema] of Object.entries(rawProps)) {
+    if (isPrototypePollutionKey(name)) {
+      continue;
+    }
     if (isRecord(propSchema) && propSchema['const'] !== undefined) {
       continue;
     }
@@ -264,7 +276,7 @@ function resolveObjectProperties(
       required: requiredSet.has(name),
       control: resolvePropertyControl(
         isRecord(propSchema) ? (propSchema as CatalogComponentSchema) : undefined,
-        recordValue?.[name],
+        recordValue && Object.hasOwn(recordValue, name) ? recordValue[name] : undefined,
         visited,
       ),
     });
@@ -365,4 +377,54 @@ export function matchesSimpleSchema(value: unknown, schema: CatalogComponentSche
     default:
       return true;
   }
+}
+
+/** Options controlling schema-guided pruning when deep-setting a property value. */
+export interface SetDeepPropertyOptions {
+  readonly control?: PropertyControl;
+  readonly required?: boolean;
+}
+
+/**
+ * Deep-sets a value into a component property value at `path`,
+ * pruning optional branches that become empty and ignoring prototype-pollution keys.
+ */
+export function setDeepPropertyValue(
+  current: unknown,
+  path: ReadonlyArray<string | number>,
+  value: unknown,
+  options: SetDeepPropertyOptions = {},
+): unknown {
+  if (path.length === 0) {
+    return value;
+  }
+  if (path.some(segment => typeof segment === 'string' && isPrototypePollutionKey(segment))) {
+    return current;
+  }
+  const {control, required = false} = options;
+  const [head, ...tail] = path;
+  if (typeof head === 'number') {
+    const nextArray = Array.isArray(current) ? [...current] : [];
+    nextArray[head] = setDeepPropertyValue(nextArray[head], tail, value, {
+      control: control?.itemControl,
+      required: true,
+    });
+    return nextArray;
+  }
+  const nextObject: Record<string, unknown> = isRecord(current) ? {...current} : {};
+  const subProp = control?.properties?.find(prop => prop.name === head);
+  const currentChild = Object.hasOwn(nextObject, head) ? nextObject[head] : undefined;
+  const nextValue = setDeepPropertyValue(currentChild, tail, value, {
+    control: subProp?.control,
+    required: subProp?.required ?? false,
+  });
+  if (nextValue === undefined) {
+    delete nextObject[head];
+  } else {
+    nextObject[head] = nextValue;
+  }
+  if (!required && Object.keys(nextObject).length === 0) {
+    return undefined;
+  }
+  return nextObject;
 }

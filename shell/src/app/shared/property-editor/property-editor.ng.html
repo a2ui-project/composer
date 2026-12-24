@@ -83,7 +83,7 @@
             <mat-icon>close</mat-icon>
           </button>
         }
-        @if (jsonFieldErrors()[prop.name]; as fieldError) {
+        @if (jsonFieldErrors().get(prop.name); as fieldError) {
           <p
             class="property-error"
             [id]="idPrefix + 'error-' + prop.name"
@@ -261,13 +261,15 @@
         [attr.aria-label]="label + ' (JSON)'"
         [attr.data-property]="pathKey"
         [placeholder]="required ? '' : 'Not set'"
-        [value]="jsonFieldErrors()[pathKey]?.text ?? formatJson(value)"
+        [value]="jsonFieldErrors().get(pathKey)?.text ?? formatJson(value)"
         (change)="editJsonAtPath(path, pathKey, required, label, jsonField.value)"
-        [attr.aria-invalid]="!!jsonFieldErrors()[pathKey]"
-        [attr.aria-describedby]="jsonFieldErrors()[pathKey] ? idPrefix + 'error-' + pathKey : null"
+        [attr.aria-invalid]="jsonFieldErrors().has(pathKey)"
+        [attr.aria-describedby]="
+          jsonFieldErrors().has(pathKey) ? idPrefix + 'error-' + pathKey : null
+        "
         [disabled]="disabled()"
       ></textarea>
-      @if (path.length > 1 && jsonFieldErrors()[pathKey]; as nestedFieldError) {
+      @if (path.length > 1 && jsonFieldErrors().get(pathKey); as nestedFieldError) {
         <p
           class="property-error"
           [id]="idPrefix + 'error-' + pathKey"
