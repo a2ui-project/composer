@@ -95,6 +95,10 @@ describe('mcp-message-filter', () => {
     expect(processMessages).toHaveBeenCalledTimes(1);
     expect(processMessages).toHaveBeenCalledWith([valid]);
     expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[test-filter] Dropped disallowed or malformed MCP A2UI message.',
+      {reason: 'disallowed_version', version: '1.0'},
+    );
     expect(wrapped.model).toBe(model);
 
     // When all messages are dropped, rawProcessor.processMessages is not called.
@@ -104,6 +108,57 @@ describe('mcp-message-filter', () => {
 
     expect(filterAllowedMcpMessages([valid, disallowed], {allowedVersions: ['v0.9']})).toEqual([
       valid,
+    ]);
+  });
+
+  it('logs rejection reason and sanitized version without raw message payloads', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const polluted = JSON.parse(
+      '{"version":"v0.9","updateDataModel":{"surfaceId":"s1","value":{"__proto__":{"secret":"leak"}}}}',
+    );
+    const messages: unknown[] = [
+      null,
+      polluted,
+      {version: '1.0', updateDataModel: {surfaceId: 's1', value: {token: 'secret-token'}}},
+      {version: '2.0-rc.1', updateDataModel: {surfaceId: 's1'}},
+      {version: 'Bearer secret-token', updateDataModel: {surfaceId: 's1'}},
+      {version: 'secret-token', updateDataModel: {surfaceId: 's1'}},
+      {version: 'sk_live_1234567890abcdef', updateDataModel: {surfaceId: 's1'}},
+      {version: '123-45-6789', updateDataModel: {surfaceId: 's1'}},
+      {version: '1.0.0+secret', updateDataModel: {surfaceId: 's1'}},
+      {version: null, updateDataModel: {surfaceId: 's1'}},
+      {version: {nested: 'secret'}, updateDataModel: {surfaceId: 's1'}},
+      {callRendererFunction: {name: 'evil'}},
+      {version: 'v0.9', callRendererFunction: {name: 'evil'}},
+      {version: 'v0.9', updateDataModel: {surfaceId: 's1'}, deleteSurface: {surfaceId: 's1'}},
+      {version: 'v0.9', updateDataModel: 'not-an-object'},
+      {version: 'v0.9', updateDataModel: {surfaceId: 's1'}, extraKey: 'secret-extra'},
+    ];
+
+    const allowed = filterAllowedMcpMessages(messages, {
+      allowedVersions: ['v0.9', '0.9'],
+      logTag: 'privacy-test',
+    });
+
+    const expectedWarning = '[privacy-test] Dropped disallowed or malformed MCP A2UI message.';
+    expect(allowed).toEqual([]);
+    expect(warnSpy.mock.calls).toEqual([
+      [expectedWarning, {reason: 'not_a_plain_object'}],
+      [expectedWarning, {reason: 'prototype_pollution'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '1.0'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '2.0-rc.1'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '<redacted>'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '<redacted>'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '<redacted>'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '<redacted>'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '<redacted>'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '<non-string:null>'}],
+      [expectedWarning, {reason: 'disallowed_version', version: '<non-string:object>'}],
+      [expectedWarning, {reason: 'missing_update_operation'}],
+      [expectedWarning, {reason: 'missing_update_operation', version: 'v0.9'}],
+      [expectedWarning, {reason: 'multiple_update_operations', version: 'v0.9'}],
+      [expectedWarning, {reason: 'invalid_operation_payload', version: 'v0.9'}],
+      [expectedWarning, {reason: 'unexpected_top_level_key', version: 'v0.9'}],
     ]);
   });
 });
