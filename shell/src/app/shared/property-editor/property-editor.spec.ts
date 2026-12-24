@@ -17,6 +17,7 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {manualChangeDetection} from '@angular/cdk/testing';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
+import {MatSlideToggleHarness} from '@angular/material/slide-toggle/testing';
 import {signal} from '@angular/core';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {PropertyEditor} from './property-editor';
@@ -962,6 +963,51 @@ describe('PropertyEditor Component', () => {
     expect(await harness.getPropertyControlKind('config.valueOf')).toBe('text');
     expect(await harness.getPropertyNote('config.valueOf')).toBeNull();
     expect(await harness.getPropertyValue('config.valueOf')).toBe('');
+  });
+
+  it('forwards aria-label to MatSlideToggle switches and omits label[for] on boolean controls', async () => {
+    catalogManagementMock.activeCatalog.set({
+      ...basicCatalog,
+      components: {
+        ...basicCatalog.components,
+        ToggleCard: {
+          type: 'object',
+          properties: {
+            component: {const: 'ToggleCard'},
+            enabled: {type: 'boolean'},
+            settings: {
+              type: 'object',
+              properties: {
+                compact: {type: 'boolean'},
+              },
+            },
+          },
+        },
+      },
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'card-1',
+      component: 'ToggleCard',
+      enabled: true,
+      settings: {compact: false},
+    });
+    fixture.detectChanges();
+
+    const loader = TestbedHarnessEnvironment.loader(fixture);
+    const topToggle = await loader.getHarness(
+      MatSlideToggleHarness.with({selector: '[data-property="enabled"]'}),
+    );
+    const nestedToggle = await loader.getHarness(
+      MatSlideToggleHarness.with({selector: '[data-property="settings.compact"]'}),
+    );
+
+    expect(await topToggle.getAriaLabel()).toBe('enabled');
+    expect(await topToggle.getAriaLabelledby()).toBeNull();
+    expect(await harness.getPropertyLabelFor('enabled')).toBeNull();
+
+    expect(await nestedToggle.getAriaLabel()).toBe('settings compact');
+    expect(await nestedToggle.getAriaLabelledby()).toBeNull();
+    expect(await harness.getPropertyLabelFor('settings.compact')).toBeNull();
   });
 
   it('ignores clearing a required number when disabled', async () => {

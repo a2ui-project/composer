@@ -45,7 +45,7 @@
         <label
           class="property-name"
           [attr.for]="
-            prop.note || prop.kind === 'array' || prop.kind === 'object'
+            prop.note || prop.kind === 'array' || prop.kind === 'object' || prop.kind === 'boolean'
               ? null
               : idPrefix + prop.name
           "
@@ -137,7 +137,7 @@
   } @else if (control.kind === 'boolean') {
     <mat-slide-toggle
       [id]="idPrefix + pathKey"
-      [attr.aria-label]="label"
+      [aria-label]="label"
       [attr.data-property]="pathKey"
       [ngModel]="value === true"
       (ngModelChange)="editAtPath(path, $event)"
@@ -225,7 +225,8 @@
             [attr.for]="
               describeUneditableValue(getObjectField(value, subProp.name), subProp.control) ||
               subProp.control.kind === 'array' ||
-              subProp.control.kind === 'object'
+              subProp.control.kind === 'object' ||
+              subProp.control.kind === 'boolean'
                 ? null
                 : idPrefix + pathKey + '.' + subProp.name
             "
