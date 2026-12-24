@@ -37,8 +37,69 @@ export interface McpMessageFilterOptions {
   logTag?: string;
 }
 
+const SAFE_VERSION_LOG_PATTERN =
+  /^[vV]?\d{1,3}(?:\.\d{1,3}){1,2}(?:-(?:alpha|beta|rc)(?:\.\d{1,3})?)?$/;
+
+type McpMessageRejectionReason =
+  | 'not_a_plain_object'
+  | 'prototype_pollution'
+  | 'disallowed_version'
+  | 'missing_update_operation'
+  | 'multiple_update_operations'
+  | 'invalid_operation_payload'
+  | 'unexpected_top_level_key';
+
+interface RejectedMcpMessageMetadata {
+  readonly reason: McpMessageRejectionReason;
+  readonly version?: string;
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function formatDisallowedVersion(rawVersion: unknown): string {
+  if (typeof rawVersion !== 'string') {
+    return `<non-string:${rawVersion === null ? 'null' : typeof rawVersion}>`;
+  }
+  return SAFE_VERSION_LOG_PATTERN.test(rawVersion) ? rawVersion : '<redacted>';
+}
+
+function getMcpMessageRejection(
+  msg: unknown,
+  allowedVersions: readonly string[],
+): RejectedMcpMessageMetadata | null {
+  if (!isPlainRecord(msg)) {
+    return {reason: 'not_a_plain_object'};
+  }
+  if (hasPrototypePollution(msg)) {
+    return {reason: 'prototype_pollution'};
+  }
+  const rawVersion = Object.hasOwn(msg, 'version') ? msg['version'] : undefined;
+  if (rawVersion !== undefined) {
+    if (typeof rawVersion !== 'string' || !allowedVersions.includes(rawVersion)) {
+      return {reason: 'disallowed_version', version: formatDisallowedVersion(rawVersion)};
+    }
+  }
+  const reject = (reason: McpMessageRejectionReason): RejectedMcpMessageMetadata =>
+    rawVersion !== undefined ? {reason, version: rawVersion} : {reason};
+  const opKeys = A2UI_UPDATE_KEYS.filter(key => Object.hasOwn(msg, key) && msg[key] !== undefined);
+  if (opKeys.length === 0) {
+    return reject('missing_update_operation');
+  }
+  if (opKeys.length > 1) {
+    return reject('multiple_update_operations');
+  }
+  const opKey = opKeys[0];
+  if (!isPlainRecord(msg[opKey])) {
+    return reject('invalid_operation_payload');
+  }
+  for (const key of Object.keys(msg)) {
+    if (key !== 'version' && key !== opKey && msg[key] !== undefined) {
+      return reject('unexpected_top_level_key');
+    }
+  }
+  return null;
 }
 
 /**
@@ -51,36 +112,12 @@ export function isAllowedMcpMessage(
   msg: unknown,
   allowedVersions: readonly string[],
 ): msg is A2uiMessage {
-  if (!isPlainRecord(msg)) {
-    return false;
-  }
-  if (hasPrototypePollution(msg)) {
-    return false;
-  }
-  if ('version' in msg && msg['version'] !== undefined) {
-    if (typeof msg['version'] !== 'string' || !allowedVersions.includes(msg['version'])) {
-      return false;
-    }
-  }
-  const opKeys = A2UI_UPDATE_KEYS.filter(key => msg[key] !== undefined);
-  if (opKeys.length !== 1) {
-    return false;
-  }
-  const opKey = opKeys[0];
-  if (!isPlainRecord(msg[opKey])) {
-    return false;
-  }
-  for (const key of Object.keys(msg)) {
-    if (key !== 'version' && key !== opKey && msg[key] !== undefined) {
-      return false;
-    }
-  }
-  return true;
+  return getMcpMessageRejection(msg, allowedVersions) === null;
 }
 
 /**
  * Filters an array of MCP-returned A2UI messages, dropping disallowed or polluted entries
- * with a warning.
+ * with a warning containing only structural rejection metadata.
  */
 export function filterAllowedMcpMessages(
   messages: unknown[],
@@ -89,10 +126,12 @@ export function filterAllowedMcpMessages(
   const logTag = options.logTag ?? 'mcp-message-filter';
   const allowed: A2uiMessage[] = [];
   for (const msg of messages) {
-    if (isAllowedMcpMessage(msg, options.allowedVersions)) {
-      allowed.push(msg);
+    const rejection = getMcpMessageRejection(msg, options.allowedVersions);
+    if (rejection === null) {
+      // Safe: `getMcpMessageRejection` enforces the exact same checks as `isAllowedMcpMessage`.
+      allowed.push(msg as A2uiMessage);
     } else {
-      console.warn(`[${logTag}] Dropped disallowed or malformed MCP A2UI message.`, msg);
+      console.warn(`[${logTag}] Dropped disallowed or malformed MCP A2UI message.`, rejection);
     }
   }
   return allowed;
