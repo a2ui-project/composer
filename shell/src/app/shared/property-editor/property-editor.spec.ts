@@ -1010,6 +1010,132 @@ describe('PropertyEditor Component', () => {
     expect(await harness.getPropertyLabelFor('settings.compact')).toBeNull();
   });
 
+  it('restores focus to the text input when removing an optional text property', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s'],
+      label: 'Size',
+    });
+    fixture.detectChanges();
+
+    await harness.removeProperty('label');
+    fixture.detectChanges();
+
+    expect(await harness.isPropertyControlFocused('label')).toBe(true);
+  });
+
+  it('restores focus to the slide toggle when removing an optional boolean property', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s'],
+      filterable: true,
+    });
+    fixture.detectChanges();
+
+    await harness.removeProperty('filterable');
+    fixture.detectChanges();
+
+    expect(await harness.isPropertyControlFocused('filterable')).toBe(true);
+  });
+
+  it('restores focus to the previous delete button when deleting the last array item', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s', 'l'],
+    });
+    fixture.detectChanges();
+
+    await harness.deleteArrayItem('value', 1);
+    fixture.detectChanges();
+
+    expect(await harness.isDeleteArrayItemFocused('value', 0)).toBe(true);
+  });
+
+  it('restores focus to the Add Entry button when deleting the only remaining array item', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s'],
+    });
+    fixture.detectChanges();
+
+    await harness.deleteArrayItem('value', 0);
+    fixture.detectChanges();
+
+    expect(await harness.isAddArrayItemFocused('value')).toBe(true);
+  });
+
+  it('does not move focus when the host ignores removing an optional property', async () => {
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s'],
+      label: 'Size',
+    });
+    fixture.detectChanges();
+
+    await harness.removeProperty('label');
+    fixture.detectChanges();
+
+    expect(await harness.isPropertyControlFocused('label')).toBe(false);
+  });
+
+  it('does not move focus when the host ignores deleting an array item', async () => {
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s', 'l'],
+    });
+    fixture.detectChanges();
+
+    await harness.deleteArrayItem('value', 1);
+    fixture.detectChanges();
+
+    expect(await harness.isDeleteArrayItemFocused('value', 0)).toBe(false);
+  });
+
+  it('does not pull focus back when clearing an optional JSON property', async () => {
+    catalogManagementMock.activeCatalog.set(jsonCatalog);
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'box-1',
+      component: 'StyledBox',
+      style: {padding: 8},
+      weight: 1,
+    });
+    fixture.detectChanges();
+    await harness.focusProperty('weight');
+
+    await harness.editJsonProperty('style', '');
+    fixture.detectChanges();
+
+    expect(await harness.isPropertyControlFocused('weight')).toBe(true);
+    expect(await harness.isPropertyControlFocused('style')).toBe(false);
+  });
+
   it('ignores clearing a required number when disabled', async () => {
     catalogManagementMock.activeCatalog.set(jsonCatalog);
     const statusSpy = vi.fn();

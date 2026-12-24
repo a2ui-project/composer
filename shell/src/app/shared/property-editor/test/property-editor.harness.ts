@@ -15,6 +15,7 @@
  */
 
 import {ComponentHarness} from '@angular/cdk/testing';
+import {MatButtonHarness} from '@angular/material/button/testing';
 import {MatSlideToggleHarness} from '@angular/material/slide-toggle/testing';
 
 /**
@@ -38,6 +39,54 @@ export class PropertyEditorHarness extends ComponentHarness {
     const input = await this.locatorFor(`[data-property="${name}"]`)();
     await input.setInputValue(value);
     await input.dispatchEvent('input');
+  }
+
+  /**
+   * Focuses a supported literal property control.
+   */
+  async focusProperty(name: string): Promise<void> {
+    const toggle = await this.locatorForOptional(
+      MatSlideToggleHarness.with({selector: `[data-property="${name}"]`}),
+    )();
+    if (toggle) {
+      await toggle.focus();
+      return;
+    }
+    await (await this.locatorFor(`[data-property="${name}"]`)()).focus();
+  }
+
+  /**
+   * Returns whether the primary interactive control for `name` currently has focus.
+   */
+  async isPropertyControlFocused(name: string): Promise<boolean> {
+    const toggle = await this.locatorForOptional(
+      MatSlideToggleHarness.with({selector: `[data-property="${name}"]`}),
+    )();
+    if (toggle) {
+      return toggle.isFocused();
+    }
+    const control = await this.locatorForOptional(`[data-property="${name}"]`)();
+    return control ? control.isFocused() : false;
+  }
+
+  /**
+   * Returns whether the Add Entry button for an array property control currently has focus.
+   */
+  async isAddArrayItemFocused(name: string): Promise<boolean> {
+    const button = await this.locatorForOptional(
+      MatButtonHarness.with({selector: `[data-add-array-item="${name}"]`}),
+    )();
+    return button ? button.isFocused() : false;
+  }
+
+  /**
+   * Returns whether the Delete button for an item at `index` in an array property control has focus.
+   */
+  async isDeleteArrayItemFocused(name: string, index: number): Promise<boolean> {
+    const button = await this.locatorForOptional(
+      MatButtonHarness.with({selector: `[data-delete-array-item="${name}.${index}"]`}),
+    )();
+    return button ? button.isFocused() : false;
   }
 
   /**

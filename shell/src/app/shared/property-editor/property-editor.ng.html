@@ -77,7 +77,7 @@
             class="remove-property"
             [attr.aria-label]="'Remove ' + prop.name"
             [attr.data-remove-property]="prop.name"
-            (click)="editProperty(prop.name, undefined)"
+            (click)="removeProperty(prop.name)"
             [disabled]="disabled()"
           >
             <mat-icon>close</mat-icon>

@@ -15,7 +15,9 @@
  */
 
 import {
+  AfterRenderRef,
   Component,
+  ElementRef,
   Injector,
   Signal,
   WritableSignal,
@@ -110,6 +112,8 @@ export class PropertyEditor {
   private readonly catalogManagement = inject(CatalogManagement);
   private readonly errorLogger = inject(ErrorLogger);
   private readonly injector = inject(Injector);
+  private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private pendingFocusRef: AfterRenderRef | null = null;
 
   /** The A2UI component object being inspected and edited. */
   readonly component = input<Record<string, unknown> | null | undefined>(null);
@@ -399,6 +403,30 @@ export class PropertyEditor {
   }
 
   /**
+   * Removes an optional property via its remove button and restores focus to the row's control.
+   */
+  protected removeProperty(name: string): void {
+    const target = this.activeComponent();
+    if (!target || this.disabled() || isPrototypePollutionKey(name)) {
+      return;
+    }
+    this.editProperty(name, undefined);
+    this.scheduleFocusRestore(() => {
+      const rendered = this.component();
+      if (!rendered || (Object.hasOwn(rendered, name) && rendered[name] !== undefined)) {
+        return;
+      }
+      const row = this.findElementByAttr('.property-row', 'data-property-row', name);
+      const focusable = row?.querySelector(
+        '.property-control input:not(:disabled), .property-control select:not(:disabled), .property-control textarea:not(:disabled), .property-control button:not(:disabled):not([aria-disabled="true"])',
+      );
+      if (focusable instanceof HTMLElement) {
+        focusable.focus();
+      }
+    });
+  }
+
+  /**
    * Sets one property on the target component, or removes it when value is undefined.
    */
   protected editProperty(name: string, value: unknown, options: EditOptions = {}): string | null {
@@ -569,28 +597,83 @@ export class PropertyEditor {
   }
 
   /**
-   * Deletes the item at `index` from the array at `path`.
+   * Deletes the item at `index` from the array at `path` and restores focus when the deleted
+   * item's button unmounts.
    */
   protected removeArrayItem(path: PropertyPath, index: number): void {
-    const current = this.getValueAtPath(path);
-    if (!Array.isArray(current)) {
+    if (this.disabled()) {
       return;
     }
-    const prefix = `${path.map(String).join('.')}.`;
+    const current = this.getValueAtPath(path);
+    if (!Array.isArray(current) || index < 0 || index >= current.length) {
+      return;
+    }
+    const renderedBefore = this.getValueAtPath(path, this.component());
+    const renderedLengthBefore = Array.isArray(renderedBefore) ? renderedBefore.length : 0;
+    const pathKey = path.map(String).join('.');
+    const prefix = `${pathKey}.`;
     this.jsonFieldErrors.update(
       errors => new Map([...errors].filter(([key]) => !key.startsWith(prefix))),
     );
-    this.editAtPath(
+    const error = this.editAtPath(
       path,
       current.filter((_, idx) => idx !== index),
     );
+    if (error) {
+      return;
+    }
+    this.scheduleFocusRestore(() => {
+      const renderedAfter = this.getValueAtPath(path, this.component());
+      if (renderedAfter !== undefined && !Array.isArray(renderedAfter)) {
+        return;
+      }
+      const remainingCount = Array.isArray(renderedAfter) ? renderedAfter.length : 0;
+      if (remainingCount >= renderedLengthBefore) {
+        return;
+      }
+      const target =
+        remainingCount > 0
+          ? this.findElementByAttr(
+              '.delete-array-item',
+              'data-delete-array-item',
+              `${pathKey}.${Math.min(index, remainingCount - 1)}`,
+            )
+          : this.findElementByAttr('.add-array-item', 'data-add-array-item', pathKey);
+      if (target instanceof HTMLButtonElement && !target.disabled) {
+        target.focus();
+      }
+    });
+  }
+
+  private scheduleFocusRestore(restore: () => void): void {
+    const expectedContext = this.contextIdentity();
+    this.pendingFocusRef?.destroy();
+    this.pendingFocusRef = afterNextRender(
+      () => {
+        this.pendingFocusRef = null;
+        if (this.disabled() || this.contextIdentity() !== expectedContext) {
+          return;
+        }
+        restore();
+      },
+      {injector: this.injector},
+    );
+  }
+
+  private findElementByAttr(selector: string, attr: string, value: string): HTMLElement | null {
+    for (const element of this.elementRef.nativeElement.querySelectorAll(selector)) {
+      if (element instanceof HTMLElement && element.getAttribute(attr) === value) {
+        return element;
+      }
+    }
+    return null;
   }
 
   /**
    * Deep-gets a value from the editable component by the property path.
    */
-  private getValueAtPath(path: PropertyPath): unknown {
-    let current: unknown = this.activeComponent();
+  private getValueAtPath(path: PropertyPath, root: unknown = this.activeComponent()): unknown {
+    let current = root;
     for (const segment of path) {
       if (typeof segment === 'number') {
         if (!Array.isArray(current)) {
