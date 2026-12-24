@@ -15,7 +15,9 @@
  */
 
 import {
+  AfterRenderRef,
   Component,
+  ElementRef,
   Injector,
   Signal,
   WritableSignal,
@@ -31,10 +33,10 @@ import {NgTemplateOutlet} from '@angular/common';
 import {FormsModule} from '@angular/forms';
 import {Subject} from 'rxjs';
 import {debounceTime} from 'rxjs/operators';
-import {MatInputModule} from '@angular/material/input';
 import {MatSlideToggleModule} from '@angular/material/slide-toggle';
 import {MatButtonModule} from '@angular/material/button';
 import {MatIconModule} from '@angular/material/icon';
+import {isPrototypePollutionKey, stripPrototypePollutionKeys} from 'a2ui-bridge';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
 import {Catalog, CatalogComponentSchema} from '../../storage/models/catalog-storage.model';
 import {CatalogSchemaResolver, ParsedProperty} from '../../gallery/schema/catalog-schema-resolver';
@@ -44,6 +46,7 @@ import {
   matchesSimpleSchema,
   PropertyControl,
   resolvePropertyControl,
+  setDeepPropertyValue,
 } from './property-control';
 import {ErrorLogger} from '../../debug/error-logger.service';
 import {formatJson} from '../../utils/json';
@@ -93,14 +96,7 @@ interface JsonFieldError {
 @Component({
   selector: 'a2ui-composer-property-editor',
   standalone: true,
-  imports: [
-    NgTemplateOutlet,
-    FormsModule,
-    MatInputModule,
-    MatSlideToggleModule,
-    MatButtonModule,
-    MatIconModule,
-  ],
+  imports: [NgTemplateOutlet, FormsModule, MatSlideToggleModule, MatButtonModule, MatIconModule],
   templateUrl: './property-editor.ng.html',
   styleUrl: './property-editor.scss',
 })
@@ -108,6 +104,8 @@ export class PropertyEditor {
   private readonly catalogManagement = inject(CatalogManagement);
   private readonly errorLogger = inject(ErrorLogger);
   private readonly injector = inject(Injector);
+  private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+  private pendingFocusRef: AfterRenderRef | null = null;
 
   /** The A2UI component object being inspected and edited. */
   readonly component = input<Record<string, unknown> | null | undefined>(null);
@@ -212,12 +210,12 @@ export class PropertyEditor {
 
   /**
    * `jsonFieldErrors` tracks invalid per-property JSON edits keyed by property path,
-   * automatically resetting to `{}` whenever the component context identity changes.
+   * automatically resetting to an empty `Map` whenever the component context identity changes.
    */
-  protected readonly jsonFieldErrors: WritableSignal<Partial<Record<string, JsonFieldError>>> =
+  protected readonly jsonFieldErrors: WritableSignal<ReadonlyMap<string, JsonFieldError>> =
     linkedSignal({
       source: this.contextIdentity,
-      computation: (): Partial<Record<string, JsonFieldError>> => ({}),
+      computation: (): ReadonlyMap<string, JsonFieldError> => new Map(),
     });
 
   /**
@@ -274,11 +272,14 @@ export class PropertyEditor {
     const schemas = this.selectedComponentSchemas();
     const {common} = resolved;
     const properties = this.resolvedProperties().flatMap(prop => {
-      const schema = schemas[prop.name];
-      if (prop.name === 'id' || prop.name === 'component' || schema?.['const'] !== undefined) {
+      if (prop.name === 'id' || prop.name === 'component' || isPrototypePollutionKey(prop.name)) {
         return [];
       }
-      const value = target[prop.name];
+      const schema = Object.hasOwn(schemas, prop.name) ? schemas[prop.name] : undefined;
+      if (schema?.['const'] !== undefined) {
+        return [];
+      }
+      const value = Object.hasOwn(target, prop.name) ? target[prop.name] : undefined;
       const control = resolvePropertyControl(schema, value);
       return [
         {
@@ -321,7 +322,7 @@ export class PropertyEditor {
   clearErrors(): void {
     this.pendingCommit.set(null);
     this.lastCommitted.set(null);
-    this.jsonFieldErrors.set({});
+    this.jsonFieldErrors.set(new Map());
     this.setStatusMessage('');
   }
 
@@ -380,7 +381,11 @@ export class PropertyEditor {
   }
 
   protected getObjectField(value: unknown, key: string): unknown {
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
+    return value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      !isPrototypePollutionKey(key) &&
+      Object.hasOwn(value, key)
       ? (value as Record<string, unknown>)[key]
       : undefined;
   }
@@ -390,23 +395,47 @@ export class PropertyEditor {
   }
 
   /**
+   * Removes an optional property via its remove button and restores focus to the row's control.
+   */
+  protected removeProperty(name: string): void {
+    const target = this.activeComponent();
+    if (!target || this.disabled() || isPrototypePollutionKey(name)) {
+      return;
+    }
+    this.editProperty(name, undefined);
+    this.scheduleFocusRestore(() => {
+      const rendered = this.component();
+      if (!rendered || (Object.hasOwn(rendered, name) && rendered[name] !== undefined)) {
+        return;
+      }
+      const row = this.findElementByAttr('.property-row', 'data-property-row', name);
+      const focusable = row?.querySelector(
+        '.property-control input:not(:disabled), .property-control select:not(:disabled), .property-control textarea:not(:disabled), .property-control button:not(:disabled):not([aria-disabled="true"])',
+      );
+      if (focusable instanceof HTMLElement) {
+        focusable.focus();
+      }
+    });
+  }
+
+  /**
    * Sets one property on the target component, or removes it when value is undefined.
    */
   protected editProperty(name: string, value: unknown, options: EditOptions = {}): string | null {
     const {emitStatus = true, debounce = false} = options;
     const target = this.activeComponent();
-    if (!target || this.disabled()) {
+    if (!target || this.disabled() || isPrototypePollutionKey(name)) {
       return null;
     }
     if (value === undefined) {
-      this.jsonFieldErrors.update(errors =>
-        Object.fromEntries(
-          Object.entries(errors).filter(([key]) => key !== name && !key.startsWith(`${name}.`)),
-        ),
+      this.jsonFieldErrors.update(
+        errors =>
+          new Map([...errors].filter(([key]) => key !== name && !key.startsWith(`${name}.`))),
       );
     }
     this.setStatusMessage('');
-    const schema = this.selectedComponentSchemas()[name];
+    const schemas = this.selectedComponentSchemas();
+    const schema = Object.hasOwn(schemas, name) ? schemas[name] : undefined;
     if (value !== undefined && schema && !matchesSimpleSchema(value, schema)) {
       if (debounce) {
         this.pendingCommit.set(null);
@@ -443,7 +472,10 @@ export class PropertyEditor {
     value: unknown,
     options: EditOptions = {},
   ): string | null {
-    if (path.length === 0) {
+    if (
+      path.length === 0 ||
+      path.some(segment => typeof segment === 'string' && isPrototypePollutionKey(segment))
+    ) {
       return null;
     }
     const [rootName, ...rest] = path;
@@ -453,15 +485,13 @@ export class PropertyEditor {
     if (rest.length === 0) {
       return this.editProperty(rootName, value, options);
     }
-    const currentRoot = this.activeComponent()?.[rootName];
+    const active = this.activeComponent();
+    const currentRoot = active && Object.hasOwn(active, rootName) ? active[rootName] : undefined;
     const topProp = this.editableProperties().find(prop => prop.name === rootName);
-    const updatedRoot = this.setDeepValue(
-      currentRoot,
-      rest,
-      value,
-      topProp?.control,
-      topProp?.required ?? false,
-    );
+    const updatedRoot = setDeepPropertyValue(currentRoot, rest, value, {
+      control: topProp?.control,
+      required: topProp?.required ?? false,
+    });
     return this.editProperty(rootName, updatedRoot, options);
   }
 
@@ -513,7 +543,7 @@ export class PropertyEditor {
       return;
     }
     const setError = (message: string) => {
-      this.jsonFieldErrors.update(errors => ({...errors, [pathKey]: {text, message}}));
+      this.jsonFieldErrors.update(errors => new Map(errors).set(pathKey, {text, message}));
     };
     let value: unknown;
     if (!text.trim()) {
@@ -525,7 +555,7 @@ export class PropertyEditor {
       value = undefined;
     } else {
       try {
-        value = JSON.parse(text);
+        value = stripPrototypePollutionKeys(JSON.parse(text));
       } catch {
         this.setStatusMessage('');
         setError('Invalid JSON. The example keeps its previous value.');
@@ -537,7 +567,11 @@ export class PropertyEditor {
       setError(`${error} The example keeps its previous value.`);
       return;
     }
-    this.jsonFieldErrors.update(({[pathKey]: _cleared, ...errors}) => errors);
+    this.jsonFieldErrors.update(errors => {
+      const next = new Map(errors);
+      next.delete(pathKey);
+      return next;
+    });
   }
 
   /**
@@ -549,34 +583,89 @@ export class PropertyEditor {
     const items = Array.isArray(current) ? current : [];
     const nextItem =
       items.length > 0
-        ? structuredClone(items[items.length - 1])
+        ? stripPrototypePollutionKeys(items[items.length - 1])
         : createDefaultPropertyValue(itemControl);
     this.editAtPath(path, [...items, nextItem]);
   }
 
   /**
-   * Deletes the item at `index` from the array at `path`.
+   * Deletes the item at `index` from the array at `path` and restores focus when the deleted
+   * item's button unmounts.
    */
   protected removeArrayItem(path: PropertyPath, index: number): void {
-    const current = this.getValueAtPath(path);
-    if (!Array.isArray(current)) {
+    if (this.disabled()) {
       return;
     }
-    const prefix = `${path.map(String).join('.')}.`;
-    this.jsonFieldErrors.update(errors =>
-      Object.fromEntries(Object.entries(errors).filter(([key]) => !key.startsWith(prefix))),
+    const current = this.getValueAtPath(path);
+    if (!Array.isArray(current) || index < 0 || index >= current.length) {
+      return;
+    }
+    const renderedBefore = this.getValueAtPath(path, this.component());
+    const renderedLengthBefore = Array.isArray(renderedBefore) ? renderedBefore.length : 0;
+    const pathKey = path.map(String).join('.');
+    const prefix = `${pathKey}.`;
+    this.jsonFieldErrors.update(
+      errors => new Map([...errors].filter(([key]) => !key.startsWith(prefix))),
     );
-    this.editAtPath(
+    const error = this.editAtPath(
       path,
       current.filter((_, idx) => idx !== index),
     );
+    if (error) {
+      return;
+    }
+    this.scheduleFocusRestore(() => {
+      const renderedAfter = this.getValueAtPath(path, this.component());
+      if (renderedAfter !== undefined && !Array.isArray(renderedAfter)) {
+        return;
+      }
+      const remainingCount = Array.isArray(renderedAfter) ? renderedAfter.length : 0;
+      if (remainingCount >= renderedLengthBefore) {
+        return;
+      }
+      const target =
+        remainingCount > 0
+          ? this.findElementByAttr(
+              '.delete-array-item',
+              'data-delete-array-item',
+              `${pathKey}.${Math.min(index, remainingCount - 1)}`,
+            )
+          : this.findElementByAttr('.add-array-item', 'data-add-array-item', pathKey);
+      if (target instanceof HTMLButtonElement && !target.disabled) {
+        target.focus();
+      }
+    });
+  }
+
+  private scheduleFocusRestore(restore: () => void): void {
+    const expectedContext = this.contextIdentity();
+    this.pendingFocusRef?.destroy();
+    this.pendingFocusRef = afterNextRender(
+      () => {
+        this.pendingFocusRef = null;
+        if (this.disabled() || this.contextIdentity() !== expectedContext) {
+          return;
+        }
+        restore();
+      },
+      {injector: this.injector},
+    );
+  }
+
+  private findElementByAttr(selector: string, attr: string, value: string): HTMLElement | null {
+    for (const element of this.elementRef.nativeElement.querySelectorAll(selector)) {
+      if (element instanceof HTMLElement && element.getAttribute(attr) === value) {
+        return element;
+      }
+    }
+    return null;
   }
 
   /**
    * Deep-gets a value from the editable component by the property path.
    */
-  private getValueAtPath(path: PropertyPath): unknown {
-    let current: unknown = this.activeComponent();
+  private getValueAtPath(path: PropertyPath, root: unknown = this.activeComponent()): unknown {
+    let current = root;
     for (const segment of path) {
       if (typeof segment === 'number') {
         if (!Array.isArray(current)) {
@@ -584,55 +673,18 @@ export class PropertyEditor {
         }
         current = current[segment];
       } else {
-        if (current === null || typeof current !== 'object' || Array.isArray(current)) {
+        if (
+          current === null ||
+          typeof current !== 'object' ||
+          Array.isArray(current) ||
+          isPrototypePollutionKey(segment) ||
+          !Object.hasOwn(current, segment)
+        ) {
           return undefined;
         }
         current = (current as Record<string, unknown>)[segment];
       }
     }
     return current;
-  }
-
-  /**
-   * Deep-sets a value into the editable component at `path`,
-   * pruning optional branches that become empty.
-   */
-  private setDeepValue(
-    current: unknown,
-    path: PropertyPath,
-    value: unknown,
-    control?: PropertyControl,
-    required = false,
-  ): unknown {
-    if (path.length === 0) {
-      return value;
-    }
-    const [head, ...tail] = path;
-    if (typeof head === 'number') {
-      const nextArray = Array.isArray(current) ? [...current] : [];
-      nextArray[head] = this.setDeepValue(nextArray[head], tail, value, control?.itemControl, true);
-      return nextArray;
-    }
-    const nextObject: Record<string, unknown> =
-      current !== null && typeof current === 'object' && !Array.isArray(current)
-        ? {...(current as Record<string, unknown>)}
-        : {};
-    const subProp = control?.properties?.find(prop => prop.name === head);
-    const nextValue = this.setDeepValue(
-      nextObject[head],
-      tail,
-      value,
-      subProp?.control,
-      subProp?.required ?? false,
-    );
-    if (nextValue === undefined) {
-      delete nextObject[head];
-    } else {
-      nextObject[head] = nextValue;
-    }
-    if (!required && Object.keys(nextObject).length === 0) {
-      return undefined;
-    }
-    return nextObject;
   }
 }

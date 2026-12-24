@@ -17,6 +17,7 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {manualChangeDetection} from '@angular/cdk/testing';
 import {TestbedHarnessEnvironment} from '@angular/cdk/testing/testbed';
+import {MatSlideToggleHarness} from '@angular/material/slide-toggle/testing';
 import {signal} from '@angular/core';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {PropertyEditor} from './property-editor';
@@ -25,6 +26,7 @@ import {
   describeUneditableValue,
   matchesSimpleSchema,
   resolvePropertyControl,
+  setDeepPropertyValue,
 } from './property-control';
 import {PropertyEditorHarness} from './test/property-editor.harness';
 import {CatalogManagement} from '../../storage/catalog-management/catalog-management';
@@ -855,6 +857,327 @@ describe('PropertyEditor Component', () => {
     );
   });
 
+  it('strips prototype-pollution keys from JSON property edits', async () => {
+    catalogManagementMock.activeCatalog.set(jsonCatalog);
+    const componentChanges: Array<Record<string, unknown>> = [];
+    fixture.componentInstance.componentChange.subscribe(updatedComponent =>
+      componentChanges.push(updatedComponent),
+    );
+    fixture.componentRef.setInput('component', {
+      id: 'action-1',
+      component: 'ActionBox',
+      count: 5,
+      config: {},
+    });
+    fixture.detectChanges();
+
+    await harness.editJsonProperty(
+      'config',
+      '{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"safe":{"__proto__":{"nested":true},"ok":1}}',
+    );
+
+    expect(componentChanges).toHaveLength(1);
+    const config = componentChanges[0]['config'] as Record<string, unknown>;
+    expect(config).toEqual({safe: {ok: 1}});
+    expect(Object.getPrototypeOf(config)).toBe(Object.prototype);
+    expect(Object.hasOwn(config, '__proto__')).toBe(false);
+    expect(Object.hasOwn(config, 'constructor')).toBe(false);
+    expect(Object.hasOwn(config, 'prototype')).toBe(false);
+    expect(Object.hasOwn(config['safe'] as Record<string, unknown>, '__proto__')).toBe(false);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+
+  it('strips prototype-pollution keys when duplicating an existing array item', async () => {
+    const componentChanges: Array<Record<string, unknown>> = [];
+    fixture.componentInstance.componentChange.subscribe(updatedComponent =>
+      componentChanges.push(updatedComponent),
+    );
+    const pollutedOption = JSON.parse(
+      '{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"label":"Small","value":"s"}',
+    ) as Record<string, unknown>;
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [pollutedOption],
+      value: ['s'],
+    });
+    fixture.detectChanges();
+
+    await harness.addArrayItem('options');
+
+    expect(componentChanges).toHaveLength(1);
+    const options = componentChanges[0]['options'] as Array<Record<string, unknown>>;
+    expect(options).toHaveLength(2);
+    expect(options[1]).toEqual({label: 'Small', value: 's'});
+    expect(Object.getPrototypeOf(options[1])).toBe(Object.prototype);
+    expect(Object.hasOwn(options[1], '__proto__')).toBe(false);
+    expect(Object.hasOwn(options[1], 'constructor')).toBe(false);
+    expect(Object.hasOwn(options[1], 'prototype')).toBe(false);
+  });
+
+  it('omits prototype-pollution keys and ignores inherited schema, value, and error properties', async () => {
+    catalogManagementMock.activeCatalog.set({
+      ...basicCatalog,
+      components: {
+        ...basicCatalog.components,
+        ProtoNamed: {
+          type: 'object',
+          properties: {
+            component: {const: 'ProtoNamed'},
+            valueOf: {type: 'string'},
+            config: {
+              type: 'object',
+              properties: {
+                valueOf: {type: 'string'},
+              },
+            },
+          },
+        },
+      },
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'custom-1',
+      component: 'ProtoNamed',
+      toString: 'hello',
+      config: {},
+      label: 'Ok',
+    });
+    fixture.componentRef.setInput('properties', [
+      {name: '__proto__', description: '', type: 'string', required: false},
+      {name: 'constructor', description: '', type: 'string', required: false},
+      {name: 'prototype', description: '', type: 'string', required: false},
+      {name: 'toString', description: '', type: 'string', required: false},
+      {name: 'valueOf', description: '', type: 'string', required: false},
+      {name: 'config', description: '', type: 'object', required: false},
+      {name: 'label', description: '', type: 'string', required: false},
+    ]);
+    fixture.detectChanges();
+
+    expect(await harness.getPropertyNames()).toEqual(['toString', 'valueOf', 'config', 'label']);
+    expect(await harness.getPropertyControlKind('toString')).toBe('text');
+    expect(await harness.getPropertyError('toString')).toBeNull();
+    expect(await harness.getPropertyControlKind('valueOf')).toBe('text');
+    expect(await harness.getPropertyNote('valueOf')).toBeNull();
+    expect(await harness.canRemoveProperty('valueOf')).toBe(false);
+    expect(await harness.getPropertyError('valueOf')).toBeNull();
+    expect(await harness.getPropertyControlKind('config.valueOf')).toBe('text');
+    expect(await harness.getPropertyNote('config.valueOf')).toBeNull();
+    expect(await harness.getPropertyValue('config.valueOf')).toBe('');
+  });
+
+  it('forwards aria-label to MatSlideToggle switches and omits label[for] on boolean controls', async () => {
+    catalogManagementMock.activeCatalog.set({
+      ...basicCatalog,
+      components: {
+        ...basicCatalog.components,
+        ToggleCard: {
+          type: 'object',
+          properties: {
+            component: {const: 'ToggleCard'},
+            enabled: {type: 'boolean'},
+            settings: {
+              type: 'object',
+              properties: {
+                compact: {type: 'boolean'},
+              },
+            },
+          },
+        },
+      },
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'card-1',
+      component: 'ToggleCard',
+      enabled: true,
+      settings: {compact: false},
+    });
+    fixture.detectChanges();
+
+    const loader = TestbedHarnessEnvironment.loader(fixture);
+    const topToggle = await loader.getHarness(
+      MatSlideToggleHarness.with({selector: '[data-property="enabled"]'}),
+    );
+    const nestedToggle = await loader.getHarness(
+      MatSlideToggleHarness.with({selector: '[data-property="settings.compact"]'}),
+    );
+
+    expect(await topToggle.getAriaLabel()).toBe('enabled');
+    expect(await topToggle.getAriaLabelledby()).toBeNull();
+    expect(await harness.getPropertyLabelFor('enabled')).toBeNull();
+
+    expect(await nestedToggle.getAriaLabel()).toBe('settings compact');
+    expect(await nestedToggle.getAriaLabelledby()).toBeNull();
+    expect(await harness.getPropertyLabelFor('settings.compact')).toBeNull();
+  });
+
+  it('sets aria-required only on required select, number, text, and JSON controls', async () => {
+    catalogManagementMock.activeCatalog.set({
+      ...basicCatalog,
+      components: {
+        ...basicCatalog.components,
+        RequiredCard: {
+          type: 'object',
+          required: ['component', 'reqEnum', 'reqNum', 'reqText', 'reqJson'],
+          properties: {
+            component: {const: 'RequiredCard'},
+            reqEnum: {type: 'string', enum: ['a', 'b']},
+            optEnum: {type: 'string', enum: ['a', 'b']},
+            reqNum: {type: 'number'},
+            optNum: {type: 'number'},
+            reqText: {type: 'string'},
+            optText: {type: 'string'},
+            reqJson: {type: 'object', additionalProperties: true},
+            optJson: {type: 'object', additionalProperties: true},
+          },
+        },
+      },
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'card-1',
+      component: 'RequiredCard',
+      reqEnum: 'a',
+      reqNum: 1,
+      reqText: 'hello',
+      reqJson: {k: 1},
+    });
+    fixture.detectChanges();
+
+    expect(await harness.getPropertyAriaRequired('reqEnum')).toBe('true');
+    expect(await harness.getPropertyAriaRequired('optEnum')).toBeNull();
+    expect(await harness.getPropertyAriaRequired('reqNum')).toBe('true');
+    expect(await harness.getPropertyAriaRequired('optNum')).toBeNull();
+    expect(await harness.getPropertyAriaRequired('reqText')).toBe('true');
+    expect(await harness.getPropertyAriaRequired('optText')).toBeNull();
+    expect(await harness.getPropertyAriaRequired('reqJson')).toBe('true');
+    expect(await harness.getPropertyAriaRequired('optJson')).toBeNull();
+  });
+
+  it('restores focus to the text input when removing an optional text property', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s'],
+      label: 'Size',
+    });
+    fixture.detectChanges();
+
+    await harness.removeProperty('label');
+    fixture.detectChanges();
+
+    expect(await harness.isPropertyControlFocused('label')).toBe(true);
+  });
+
+  it('restores focus to the slide toggle when removing an optional boolean property', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s'],
+      filterable: true,
+    });
+    fixture.detectChanges();
+
+    await harness.removeProperty('filterable');
+    fixture.detectChanges();
+
+    expect(await harness.isPropertyControlFocused('filterable')).toBe(true);
+  });
+
+  it('restores focus to the previous delete button when deleting the last array item', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s', 'l'],
+    });
+    fixture.detectChanges();
+
+    await harness.deleteArrayItem('value', 1);
+    fixture.detectChanges();
+
+    expect(await harness.isDeleteArrayItemFocused('value', 0)).toBe(true);
+  });
+
+  it('restores focus to the Add Entry button when deleting the only remaining array item', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s'],
+    });
+    fixture.detectChanges();
+
+    await harness.deleteArrayItem('value', 0);
+    fixture.detectChanges();
+
+    expect(await harness.isAddArrayItemFocused('value')).toBe(true);
+  });
+
+  it('does not move focus when the host ignores removing an optional property', async () => {
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s'],
+      label: 'Size',
+    });
+    fixture.detectChanges();
+
+    await harness.removeProperty('label');
+    fixture.detectChanges();
+
+    expect(await harness.isPropertyControlFocused('label')).toBe(false);
+  });
+
+  it('does not move focus when the host ignores deleting an array item', async () => {
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s', 'l'],
+    });
+    fixture.detectChanges();
+
+    await harness.deleteArrayItem('value', 1);
+    fixture.detectChanges();
+
+    expect(await harness.isDeleteArrayItemFocused('value', 0)).toBe(false);
+  });
+
+  it('does not pull focus back when clearing an optional JSON property', async () => {
+    catalogManagementMock.activeCatalog.set(jsonCatalog);
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'box-1',
+      component: 'StyledBox',
+      style: {padding: 8},
+      weight: 1,
+    });
+    fixture.detectChanges();
+    await harness.focusProperty('weight');
+
+    await harness.editJsonProperty('style', '');
+    fixture.detectChanges();
+
+    expect(await harness.isPropertyControlFocused('weight')).toBe(true);
+    expect(await harness.isPropertyControlFocused('style')).toBe(false);
+  });
+
   it('ignores clearing a required number when disabled', async () => {
     catalogManagementMock.activeCatalog.set(jsonCatalog);
     const statusSpy = vi.fn();
@@ -1357,6 +1680,28 @@ describe('resolvePropertyControl', () => {
       'chips',
     ]);
   });
+
+  it('skips prototype-pollution keys when resolving schema or inferred object properties', () => {
+    const schemaWithProtoKeys = JSON.parse(
+      '{"type":"object","properties":{"__proto__":{"type":"string"},"constructor":{"type":"string"},"prototype":{"type":"string"},"label":{"type":"string"}}}',
+    ) as CatalogComponentSchema;
+    const fromSchema = resolvePropertyControl(schemaWithProtoKeys);
+    expect(fromSchema.kind).toBe('object');
+    expect(fromSchema.properties?.map(prop => prop.name)).toEqual(['label']);
+
+    const inferredWithSafeKey = resolvePropertyControl(
+      undefined,
+      JSON.parse('{"__proto__":{"polluted":true},"constructor":"bad","label":"Hi"}'),
+    );
+    expect(inferredWithSafeKey.kind).toBe('object');
+    expect(inferredWithSafeKey.properties?.map(prop => prop.name)).toEqual(['label']);
+
+    const inferredOnlyProtoKeys = resolvePropertyControl(
+      undefined,
+      JSON.parse('{"__proto__":{"polluted":true}}'),
+    );
+    expect(inferredOnlyProtoKeys.kind).toBe('json');
+  });
 });
 
 describe('createDefaultPropertyValue', () => {
@@ -1379,6 +1724,46 @@ describe('createDefaultPropertyValue', () => {
         ],
       }),
     ).toEqual({label: '', context: {}});
+  });
+
+  it('skips prototype-pollution keys when creating default object values', () => {
+    const result = createDefaultPropertyValue({
+      kind: 'object',
+      options: [],
+      properties: [
+        {name: '__proto__', required: false, control: {kind: 'json', options: []}},
+        {name: 'constructor', required: false, control: {kind: 'string', options: []}},
+        {name: 'prototype', required: false, control: {kind: 'string', options: []}},
+        {name: 'label', required: true, control: {kind: 'string', options: []}},
+      ],
+    }) as Record<string, unknown>;
+
+    expect(result).toEqual({label: ''});
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    expect(Object.hasOwn(result, '__proto__')).toBe(false);
+    expect(Object.hasOwn(result, 'constructor')).toBe(false);
+    expect(Object.hasOwn(result, 'prototype')).toBe(false);
+  });
+});
+
+describe('setDeepPropertyValue', () => {
+  it('ignores writes targeting prototype-pollution path segments without mutating prototypes', () => {
+    const initial = {nested: {label: 'Safe'}};
+
+    const protoResult = setDeepPropertyValue(initial, ['__proto__'], {polluted: true});
+    const nestedProtoResult = setDeepPropertyValue(initial, ['nested', '__proto__'], {
+      polluted: true,
+    });
+    const constructorResult = setDeepPropertyValue(initial, ['constructor'], 'bad');
+    const prototypeResult = setDeepPropertyValue(initial, ['prototype'], 'bad');
+
+    expect(protoResult).toBe(initial);
+    expect(nestedProtoResult).toBe(initial);
+    expect(constructorResult).toBe(initial);
+    expect(prototypeResult).toBe(initial);
+    expect(Object.getPrototypeOf(initial)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(initial.nested)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
   });
 });
 

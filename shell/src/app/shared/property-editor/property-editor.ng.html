@@ -45,7 +45,7 @@
         <label
           class="property-name"
           [attr.for]="
-            prop.note || prop.kind === 'array' || prop.kind === 'object'
+            prop.note || prop.kind === 'array' || prop.kind === 'object' || prop.kind === 'boolean'
               ? null
               : idPrefix + prop.name
           "
@@ -77,13 +77,13 @@
             class="remove-property"
             [attr.aria-label]="'Remove ' + prop.name"
             [attr.data-remove-property]="prop.name"
-            (click)="editProperty(prop.name, undefined)"
+            (click)="removeProperty(prop.name)"
             [disabled]="disabled()"
           >
             <mat-icon>close</mat-icon>
           </button>
         }
-        @if (jsonFieldErrors()[prop.name]; as fieldError) {
+        @if (jsonFieldErrors().get(prop.name); as fieldError) {
           <p
             class="property-error"
             [id]="idPrefix + 'error-' + prop.name"
@@ -122,6 +122,7 @@
     <select
       [id]="idPrefix + pathKey"
       [attr.aria-label]="label"
+      [attr.aria-required]="required || null"
       [attr.data-property]="pathKey"
       [ngModel]="value ?? null"
       (ngModelChange)="editAtPath(path, $event ?? undefined)"
@@ -137,7 +138,7 @@
   } @else if (control.kind === 'boolean') {
     <mat-slide-toggle
       [id]="idPrefix + pathKey"
-      [attr.aria-label]="label"
+      [aria-label]="label"
       [attr.data-property]="pathKey"
       [ngModel]="value === true"
       (ngModelChange)="editAtPath(path, $event)"
@@ -145,10 +146,10 @@
     ></mat-slide-toggle>
   } @else if (control.kind === 'number') {
     <input
-      matInput
       type="number"
       [id]="idPrefix + pathKey"
       [attr.aria-label]="label"
+      [attr.aria-required]="required || null"
       [attr.data-property]="pathKey"
       [placeholder]="required ? '' : 'Not set'"
       [ngModel]="value ?? null"
@@ -158,10 +159,10 @@
     />
   } @else if (control.kind === 'string') {
     <input
-      matInput
       type="text"
       [id]="idPrefix + pathKey"
       [attr.aria-label]="label"
+      [attr.aria-required]="required || null"
       [attr.data-property]="pathKey"
       [placeholder]="required ? '' : 'Not set'"
       [ngModel]="value ?? ''"
@@ -225,7 +226,8 @@
             [attr.for]="
               describeUneditableValue(getObjectField(value, subProp.name), subProp.control) ||
               subProp.control.kind === 'array' ||
-              subProp.control.kind === 'object'
+              subProp.control.kind === 'object' ||
+              subProp.control.kind === 'boolean'
                 ? null
                 : idPrefix + pathKey + '.' + subProp.name
             "
@@ -259,15 +261,18 @@
         spellcheck="false"
         [id]="idPrefix + pathKey"
         [attr.aria-label]="label + ' (JSON)'"
+        [attr.aria-required]="required || null"
         [attr.data-property]="pathKey"
         [placeholder]="required ? '' : 'Not set'"
-        [value]="jsonFieldErrors()[pathKey]?.text ?? formatJson(value)"
+        [value]="jsonFieldErrors().get(pathKey)?.text ?? formatJson(value)"
         (change)="editJsonAtPath(path, pathKey, required, label, jsonField.value)"
-        [attr.aria-invalid]="!!jsonFieldErrors()[pathKey]"
-        [attr.aria-describedby]="jsonFieldErrors()[pathKey] ? idPrefix + 'error-' + pathKey : null"
+        [attr.aria-invalid]="jsonFieldErrors().has(pathKey)"
+        [attr.aria-describedby]="
+          jsonFieldErrors().has(pathKey) ? idPrefix + 'error-' + pathKey : null
+        "
         [disabled]="disabled()"
       ></textarea>
-      @if (path.length > 1 && jsonFieldErrors()[pathKey]; as nestedFieldError) {
+      @if (path.length > 1 && jsonFieldErrors().get(pathKey); as nestedFieldError) {
         <p
           class="property-error"
           [id]="idPrefix + 'error-' + pathKey"
