@@ -457,6 +457,286 @@ describe('buildComponentTrees', () => {
     ]);
     expect(tree.unreachable).toEqual([]);
   });
+
+  it('bounds per-type and catalog-wide schema traversal when local $defs form a diamond DAG', () => {
+    let leafVisits = 0;
+    const defs: Record<string, Record<string, unknown>> = {
+      d20: {
+        get properties() {
+          leafVisits++;
+          return {label: {type: 'string'}};
+        },
+      },
+    };
+    for (let level = 19; level >= 0; level--) {
+      const nextRef = `#/$defs/d${level + 1}`;
+      defs[`d${level}`] = {
+        properties: {
+          left: {$ref: nextRef},
+          right: {$ref: nextRef},
+        },
+      };
+    }
+
+    let walkedDagTypes = 0;
+    const components: Record<string, Record<string, unknown>> = {
+      Diamond: {properties: {child: {$ref: `${COMMON}/ComponentId`}, dag: {$ref: '#/$defs/d0'}}},
+      Text: {properties: {text: {type: 'string'}}},
+    };
+    const surfaceComponents: Array<Record<string, unknown>> = [
+      {id: 'root', component: 'Diamond', child: 'title'},
+      {id: 'title', component: 'Text'},
+    ];
+    for (let i = 0; i < 20; i++) {
+      const typeName = `DagType${i}`;
+      components[typeName] = {
+        get $ref() {
+          walkedDagTypes++;
+          return '#/$defs/d0';
+        },
+      };
+      surfaceComponents.push({id: `d${i}`, component: typeName});
+    }
+    const catalog: Catalog = {
+      catalogId: 'diamond-defs',
+      components,
+      $defs: defs,
+    };
+
+    const [tree] = buildComponentTrees(surface(surfaceComponents), catalog);
+
+    expect(leafVisits).toBeGreaterThan(0);
+    expect(leafVisits).toBeLessThanOrEqual(50_000);
+    expect(walkedDagTypes).toBeGreaterThan(0);
+    expect(walkedDagTypes).toBeLessThan(20);
+    expect(outline(tree.root)).toEqual(['Diamond#root', '  child:Text#title']);
+  });
+
+  it('counts non-record child schemas toward the budget without reading properties or items past the cap', () => {
+    let trailingReads = 0;
+    let itemsReads = 0;
+    const wideProperties: Record<string, unknown> = {
+      child: {$ref: `${COMMON}/ComponentId`},
+    };
+    const nonRecordValues = [true, false, null];
+    for (let i = 0; i < 12_000; i++) {
+      wideProperties[`p${i}`] = nonRecordValues[i % nonRecordValues.length];
+    }
+    Object.defineProperty(wideProperties, 'trailing', {
+      enumerable: true,
+      get() {
+        trailingReads++;
+        return {$ref: `${COMMON}/ComponentId`};
+      },
+    });
+    const wideSchema: Record<string, unknown> = {
+      properties: wideProperties,
+      get items() {
+        itemsReads++;
+        return {$ref: `${COMMON}/ComponentId`};
+      },
+    };
+    const catalog: Catalog = {
+      catalogId: 'wide-non-record',
+      components: {
+        Wide: wideSchema,
+        Text: {properties: {text: {type: 'string'}}},
+      },
+    };
+    const messages = surface([
+      {id: 'root', component: 'Wide', child: 'title'},
+      {id: 'title', component: 'Text'},
+    ]);
+
+    const [tree] = buildComponentTrees(messages, catalog);
+
+    expect(trailingReads).toBe(0);
+    expect(itemsReads).toBe(0);
+    expect(outline(tree.root)).toEqual(['Wide#root', '  child:Text#title']);
+  });
+
+  it('deduplicates reference slots, caps slots per type, and skips oversized paths and $refs', () => {
+    const manyProperties: Record<string, unknown> = {};
+    const manyValues: Record<string, unknown> = {id: 'many', component: 'ManySlots'};
+    for (let i = 0; i < 300; i++) {
+      manyProperties[`p${i}`] = {$ref: `${COMMON}/ComponentId`};
+    }
+    manyValues['p0'] = 'first';
+    manyValues['p299'] = 'capped';
+
+    const oversizedKey = 'k'.repeat(600);
+    const oversizedDefName = 'd'.repeat(600);
+    const catalog: Catalog = {
+      catalogId: 'slot-dedup-and-caps',
+      components: {
+        Dup: {
+          allOf: [
+            ...Array.from({length: 300}, () => ({
+              properties: {child: {$ref: `${COMMON}/ComponentId`}},
+            })),
+            {properties: {extra: {$ref: `${COMMON}/ComponentId`}}},
+          ],
+        },
+        ManySlots: {properties: manyProperties},
+        LongPath: {
+          $ref: `#/$defs/${oversizedDefName}`,
+          properties: {
+            [oversizedKey]: {$ref: `${COMMON}/ComponentId`},
+            longRef: {$ref: `${'x'.repeat(600)}/ComponentId`},
+            child: {$ref: `${COMMON}/ComponentId`},
+          },
+        },
+        Text: {properties: {text: {type: 'string'}}},
+      },
+      $defs: {
+        [oversizedDefName]: {properties: {viaLongDef: {$ref: `${COMMON}/ComponentId`}}},
+      },
+    };
+    const messages = surface([
+      {id: 'root', component: 'Dup', child: 'many', extra: 'extraText'},
+      manyValues,
+      {
+        id: 'first',
+        component: 'LongPath',
+        [oversizedKey]: 'skipped',
+        longRef: 'skippedRef',
+        viaLongDef: 'skippedDef',
+        child: 'kept',
+      },
+      {id: 'extraText', component: 'Text'},
+      {id: 'kept', component: 'Text'},
+      {id: 'capped', component: 'Text'},
+      {id: 'skipped', component: 'Text'},
+      {id: 'skippedRef', component: 'Text'},
+      {id: 'skippedDef', component: 'Text'},
+    ]);
+
+    const [tree] = buildComponentTrees(messages, catalog);
+
+    expect(outline(tree.root)).toEqual([
+      'Dup#root',
+      '  child:ManySlots#many',
+      '    p0:LongPath#first',
+      '      child:Text#kept',
+      '  extra:Text#extraText',
+    ]);
+    expect(tree.unreachable.map(n => n.id)).toEqual([
+      'capped',
+      'skipped',
+      'skippedRef',
+      'skippedDef',
+    ]);
+  });
+
+  it('caps total cached reference slots across a catalog and skips walking subsequent types', () => {
+    // 8 * 255 = 2,040 slots leaves 8 slots before the 2,048 catalog cap so Boundary crosses it mid-walk.
+    const slotsPerWideType = 255;
+    const wideTypeCount = 8;
+    const wideProperties: Record<string, unknown> = {};
+    for (let i = 0; i < slotsPerWideType; i++) {
+      wideProperties[`p${i}`] = {$ref: `${COMMON}/ComponentId`};
+    }
+    const boundaryProperties: Record<string, unknown> = {};
+    for (let i = 0; i < 20; i++) {
+      boundaryProperties[`b${i}`] = {$ref: `${COMMON}/ComponentId`};
+    }
+
+    let afterCapReads = 0;
+    const components: Record<string, Record<string, unknown>> = {
+      Boundary: {properties: boundaryProperties},
+      AfterCap: {
+        get properties() {
+          afterCapReads++;
+          return {child: {$ref: `${COMMON}/ComponentId`}};
+        },
+      },
+      Text: {properties: {text: {type: 'string'}}},
+    };
+    const surfaceComponents: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < wideTypeCount; i++) {
+      const typeName = `Wide${i}`;
+      components[typeName] = {properties: wideProperties};
+      surfaceComponents.push({id: `w${i}`, component: typeName});
+    }
+    surfaceComponents.push(
+      {id: 'root', component: 'Boundary', b0: 'kept', b19: 'omitted'},
+      {id: 'after', component: 'AfterCap', child: 'kept'},
+      {id: 'kept', component: 'Text'},
+      {id: 'omitted', component: 'Text'},
+    );
+
+    const catalog: Catalog = {
+      catalogId: 'catalog-slot-cap',
+      components,
+    };
+
+    const [tree] = buildComponentTrees(surface(surfaceComponents), catalog);
+
+    expect(afterCapReads).toBe(0);
+    expect(outline(tree.root)).toEqual(['Boundary#root', '  b0:Text#kept']);
+    expect(tree.unreachable.map(n => n.id)).toContain('omitted');
+  });
+
+  it('bounds schema traversal on cyclic and deeply nested inline schemas without stack overflow', () => {
+    let cyclicVisits = 0;
+    const cyclicSchema: Record<string, unknown> = {
+      get $ref() {
+        cyclicVisits++;
+        return undefined;
+      },
+    };
+    cyclicSchema['properties'] = {
+      left: cyclicSchema,
+      right: cyclicSchema,
+      child: {$ref: `${COMMON}/ComponentId`},
+    };
+
+    const sharedBox: Record<string, unknown> = {
+      properties: {
+        child: {$ref: `${COMMON}/ComponentId`},
+      },
+    };
+
+    let deepLeafVisits = 0;
+    let deepNested: Record<string, unknown> = {
+      get $ref() {
+        deepLeafVisits++;
+        return `${COMMON}/ComponentId`;
+      },
+    };
+    for (let depth = 0; depth < 120; depth++) {
+      deepNested = {properties: {next: deepNested}};
+    }
+
+    const catalog: Catalog = {
+      catalogId: 'deep-and-cyclic',
+      components: {
+        Cyclic: cyclicSchema,
+        Deep: {properties: {nested: deepNested, child: {$ref: `${COMMON}/ComponentId`}}},
+        Shared: {properties: {first: sharedBox, second: sharedBox}},
+        Text: {properties: {text: {type: 'string'}}},
+      },
+    };
+    const messages = surface([
+      {id: 'root', component: 'Cyclic', child: 'deep'},
+      {id: 'deep', component: 'Deep', child: 'shared'},
+      {id: 'shared', component: 'Shared', first: {child: 'a'}, second: {child: 'b'}},
+      {id: 'a', component: 'Text'},
+      {id: 'b', component: 'Text'},
+    ]);
+
+    const [tree] = buildComponentTrees(messages, catalog);
+
+    expect(cyclicVisits).toBe(1);
+    expect(deepLeafVisits).toBe(0);
+    expect(outline(tree.root)).toEqual([
+      'Cyclic#root',
+      '  child:Deep#deep',
+      '    child:Shared#shared',
+      '      first.child:Text#a',
+      '      second.child:Text#b',
+    ]);
+  });
 });
 
 describe('getSurfaceComponent', () => {

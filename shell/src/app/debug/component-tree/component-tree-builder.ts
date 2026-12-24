@@ -111,8 +111,7 @@ type ReferenceKind = 'single' | 'list';
  * (`#/$defs/common_types_ChildList`).
  */
 function referenceKindOf(ref: string): ReferenceKind | null {
-  const name = ref.slice(ref.lastIndexOf('/') + 1);
-  const is = (def: string) => name === def || name.endsWith(`_${def}`);
+  const is = (def: string) => ref === def || ref.endsWith(`/${def}`) || ref.endsWith(`_${def}`);
   if (is(COMPONENT_ID_DEF) || is(CHILD_DEF)) return 'single';
   if (is(CHILD_LIST_DEF)) return 'list';
   return null;
@@ -186,6 +185,36 @@ function collectSurfaces(messages: readonly unknown[]): Map<string, SurfaceState
 
 const SCHEMA_STRUCTURE_KEYS = ['$ref', 'allOf', 'anyOf', 'oneOf', 'properties', 'items'] as const;
 
+/** Maximum recursion depth when walking a catalog component schema. */
+const MAX_SCHEMA_WALK_DEPTH = 64;
+
+/** Maximum schema nodes visited when discovering reference slots for a component type. */
+const MAX_SCHEMA_NODE_VISITS = 10_000;
+
+/** Maximum schema nodes visited across all component types in one catalog. */
+const MAX_CATALOG_SCHEMA_VISITS = 50_000;
+
+/** Maximum distinct reference slots cached for a single component type. */
+const MAX_REFERENCE_SLOTS_PER_TYPE = 256;
+
+/** Maximum distinct reference slots cached across all component types in one catalog. */
+const MAX_CATALOG_REFERENCE_SLOTS = 2_048;
+
+/** Maximum joined character length of a discovered reference slot property path. */
+const MAX_SCHEMA_PATH_LENGTH = 512;
+
+/** Maximum character length of a schema `$ref` string inspected or resolved. */
+const MAX_SCHEMA_REF_LENGTH = 512;
+
+const EMPTY_SLOTS: readonly ReferenceSlot[] = [];
+
+interface SchemaWalkState {
+  readonly out: ReferenceSlot[];
+  readonly seenSlots: Set<string>;
+  readonly visitingSchemas: Set<Record<string, unknown>>;
+  remaining: number;
+}
+
 function hasSchemaStructure(schema: unknown): boolean {
   const record = asRecord(schema);
   return record !== null && SCHEMA_STRUCTURE_KEYS.some(key => Object.hasOwn(record, key));
@@ -194,6 +223,8 @@ function hasSchemaStructure(schema: unknown): boolean {
 /** Discovers the reference slots of each component type from the catalog. */
 class ReferenceSchema {
   private readonly cache = new Map<string, readonly ReferenceSlot[]>();
+  private remainingCatalogVisits = MAX_CATALOG_SCHEMA_VISITS;
+  private totalCatalogSlots = 0;
 
   constructor(private readonly catalog: Catalog | null) {}
 
@@ -201,52 +232,99 @@ class ReferenceSchema {
     const components = this.catalog?.components;
     const schema = components && Object.hasOwn(components, type) ? components[type] : undefined;
     if (!hasSchemaStructure(schema)) return FALLBACK_SLOTS;
-    let slots = this.cache.get(type);
-    if (!slots) {
-      const discovered: ReferenceSlot[] = [];
-      this.walk(schema, [], discovered, new Set());
-      slots = discovered.filter(s => !(s.path.length === 1 && s.path[0] === 'id'));
-      this.cache.set(type, slots);
+    const cached = this.cache.get(type);
+    if (cached) return cached;
+    if (this.remainingCatalogVisits <= 0 || this.totalCatalogSlots >= MAX_CATALOG_REFERENCE_SLOTS) {
+      return EMPTY_SLOTS;
     }
-    return slots;
+    const state: SchemaWalkState = {
+      out: [],
+      seenSlots: new Set(),
+      visitingSchemas: new Set(),
+      remaining: MAX_SCHEMA_NODE_VISITS,
+    };
+    this.walk(schema, [], 0, state, 0);
+    this.cache.set(type, state.out);
+    return state.out;
+  }
+
+  private canContinue(state: SchemaWalkState): boolean {
+    return (
+      state.remaining > 0 &&
+      this.remainingCatalogVisits > 0 &&
+      state.out.length < MAX_REFERENCE_SLOTS_PER_TYPE &&
+      this.totalCatalogSlots < MAX_CATALOG_REFERENCE_SLOTS
+    );
   }
 
   private walk(
     schema: unknown,
     path: readonly string[],
-    out: ReferenceSlot[],
-    visitingDefs: Set<string>,
+    pathLength: number,
+    state: SchemaWalkState,
+    depth: number,
   ): void {
+    if (depth > MAX_SCHEMA_WALK_DEPTH || !this.canContinue(state)) return;
+    state.remaining--;
+    this.remainingCatalogVisits--;
+    if (pathLength > MAX_SCHEMA_PATH_LENGTH) return;
     const s = asRecord(schema);
-    if (!s) return;
-    const ref = s['$ref'];
-    if (typeof ref === 'string') {
+    if (!s || state.visitingSchemas.has(s)) return;
+    const rawRef = s['$ref'];
+    const ref =
+      typeof rawRef === 'string' && rawRef.length <= MAX_SCHEMA_REF_LENGTH ? rawRef : null;
+    if (ref !== null) {
       const kind = referenceKindOf(ref);
       if (kind) {
-        out.push({path, kind});
+        if (!(path.length === 1 && path[0] === 'id')) {
+          const slotKey = `${kind}:${JSON.stringify(path)}`;
+          if (!state.seenSlots.has(slotKey)) {
+            state.seenSlots.add(slotKey);
+            state.out.push({path, kind});
+            this.totalCatalogSlots++;
+          }
+        }
         return;
       }
-      const target = this.resolveLocalDefinition(ref);
-      if (target !== undefined && !visitingDefs.has(ref)) {
-        visitingDefs.add(ref);
-        this.walk(target, path, out, visitingDefs);
-        visitingDefs.delete(ref);
-      }
     }
-    for (const key of ['allOf', 'anyOf', 'oneOf']) {
-      const variants = s[key];
-      if (Array.isArray(variants)) {
-        for (const variant of variants) this.walk(variant, path, out, visitingDefs);
+    if (depth >= MAX_SCHEMA_WALK_DEPTH || !this.canContinue(state)) return;
+    state.visitingSchemas.add(s);
+    try {
+      if (ref !== null) {
+        const target = this.resolveLocalDefinition(ref);
+        if (target !== undefined) {
+          this.walk(target, path, pathLength, state, depth + 1);
+        }
       }
-    }
-    const properties = asRecord(s['properties']);
-    if (properties) {
-      for (const [name, propertySchema] of Object.entries(properties)) {
-        this.walk(propertySchema, [...path, name], out, visitingDefs);
+      for (const key of ['allOf', 'anyOf', 'oneOf']) {
+        if (!this.canContinue(state)) return;
+        const variants = s[key];
+        if (Array.isArray(variants)) {
+          for (const variant of variants) {
+            this.walk(variant, path, pathLength, state, depth + 1);
+            if (!this.canContinue(state)) return;
+          }
+        }
       }
-    }
-    if (s['items'] !== undefined) {
-      this.walk(s['items'], [...path, ANY_INDEX], out, visitingDefs);
+      if (!this.canContinue(state)) return;
+      const properties = asRecord(s['properties']);
+      if (properties) {
+        for (const name in properties) {
+          if (!Object.hasOwn(properties, name)) continue;
+          if (!this.canContinue(state)) return;
+          const nextPathLength = path.length > 0 ? pathLength + 1 + name.length : name.length;
+          this.walk(properties[name], [...path, name], nextPathLength, state, depth + 1);
+        }
+      }
+      if (!this.canContinue(state)) return;
+      const items = s['items'];
+      if (items !== undefined) {
+        const nextPathLength =
+          path.length > 0 ? pathLength + 1 + ANY_INDEX.length : ANY_INDEX.length;
+        this.walk(items, [...path, ANY_INDEX], nextPathLength, state, depth + 1);
+      }
+    } finally {
+      state.visitingSchemas.delete(s);
     }
   }
 
@@ -269,11 +347,7 @@ class ReferenceSchema {
 function referencesOf(component: ComponentRecord, schema: ReferenceSchema): Reference[] {
   const type = typeof component['component'] === 'string' ? component['component'] : '';
   const refs: Reference[] = [];
-  const seenSlots = new Set<string>();
   for (const slot of schema.slotsFor(type)) {
-    const slotKey = `${slot.kind}:${slot.path.join('.')}`;
-    if (seenSlots.has(slotKey)) continue;
-    seenSlots.add(slotKey);
     collect(component, slot.path, 0, '', slot.kind, refs);
   }
   return refs;
