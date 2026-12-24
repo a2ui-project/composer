@@ -20,6 +20,7 @@
  */
 
 import type {FunctionImplementation} from '@a2ui/web_core/v0_9';
+import {createFilteredMcpProcessor} from '../mcp-message-filter.js';
 import {
   createCallMcpToolImplementation,
   type McpClientResolver,
@@ -46,6 +47,7 @@ export const DATA_FUNCTIONS: FunctionImplementation[] = [
 /**
  * Creates all functions defined in the MCP catalog, including `callMcpTool`
  * and the data transformation functions.
+ * Wraps `processor` with `createFilteredMcpProcessor` for v0.9 (`['v0.9', '0.9']`) by default.
  * Supports both `(processor, getMcpClientForTool)` and `(getMcpClientForTool, processor)` parameter orders.
  */
 export function createMcpCatalogFunctions(
@@ -60,16 +62,16 @@ export function createMcpCatalogFunctions(
   first: McpClientResolver | McpMessageProcessor,
   second: McpClientResolver | McpMessageProcessor,
 ): FunctionImplementation[] {
-  if (typeof first === 'function') {
-    return [
-      createCallMcpToolImplementation(first as McpClientResolver, second as McpMessageProcessor),
-      ...DATA_FUNCTIONS,
-    ];
-  }
-  return [
-    createCallMcpToolImplementation(second as McpClientResolver, first as McpMessageProcessor),
-    ...DATA_FUNCTIONS,
-  ];
+  // Overload signatures guarantee `(processor, resolver)` or `(resolver, processor)`.
+  const [getMcpClientForTool, rawProcessor]: readonly [McpClientResolver, McpMessageProcessor] =
+    typeof first === 'function'
+      ? [first, second as McpMessageProcessor]
+      : [second as McpClientResolver, first];
+  const processor: McpMessageProcessor = createFilteredMcpProcessor(rawProcessor, {
+    allowedVersions: ['v0.9', '0.9'],
+    logTag: 'v0-9-mcp-catalog',
+  });
+  return [createCallMcpToolImplementation(getMcpClientForTool, processor), ...DATA_FUNCTIONS];
 }
 
 export {

@@ -17,8 +17,10 @@
 import {Injectable, inject} from '@angular/core';
 import {BasicCatalog} from '@a2ui/angular/v0_9';
 import {Catalog, ComponentApi, FunctionImplementation} from '@a2ui/web_core/v0_9';
-// TODO: Replace createMcpCatalogFunctions import with '@a2ui/mcp-catalog/v0_9' once published to NPM.
-import {a2uiBridge, createFilteredMcpProcessor, createMcpCatalogFunctions} from 'a2ui-bridge';
+// Keep importing `createMcpCatalogFunctions` from `a2ui-bridge` so v0.9 `createFilteredMcpProcessor`
+// filtering stays enforced by default; wrap the processor explicitly if migrating directly to
+// `@a2ui/mcp-catalog/v0_9`.
+import {a2uiBridge, createMcpCatalogFunctions} from 'a2ui-bridge';
 import {attachCatalogSchema} from '../../../shared/attach-catalog-schema.js';
 import {
   COMPOSER_V09_BASIC_CATALOG_ID,
@@ -60,18 +62,14 @@ function buildBasicWithMcpParts(basicCatalog: BasicCatalog): {
 } {
   const baseComponents = toNativeAngularEntries(basicCatalog.components);
   const baseFunctions = extractCatalogEntries<FunctionImplementation>(basicCatalog.functions);
-  const processor = createFilteredMcpProcessor(
+  const mcpFunctions = createMcpCatalogFunctions(
     {
       processMessages: msgs => {
         a2uiBridge.getActiveProcessor()?.processMessages(msgs);
       },
     },
-    {
-      allowedVersions: ['v0.9', '0.9'],
-      logTag: 'basic-with-mcp',
-    },
+    async () => a2uiBridge.getMcpClient(),
   );
-  const mcpFunctions = createMcpCatalogFunctions(processor, async () => a2uiBridge.getMcpClient());
   return {
     components: baseComponents,
     functions: [...baseFunctions, ...mcpFunctions],
