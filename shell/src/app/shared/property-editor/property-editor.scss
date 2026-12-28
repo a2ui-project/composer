@@ -128,6 +128,13 @@
     color: var(--mat-sys-on-surface);
     font: var(--mat-sys-body-small);
     letter-spacing: var(--mat-sys-body-small-tracking);
+
+    &:disabled {
+      border-color: color-mix(in srgb, var(--mat-sys-on-surface) 12%, transparent);
+      color: color-mix(in srgb, var(--mat-sys-on-surface) 38%, transparent);
+      cursor: default;
+      opacity: 1;
+    }
   }
 
   .property-json {
