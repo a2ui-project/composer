@@ -308,39 +308,155 @@ describe('MCP Bridge & Catalog Functions', () => {
       );
       expect(parsedMsgs).toEqual([{version: 'v0.9', deleteSurface: {surfaceId: 's2'}}]);
 
-      const localProcessed: unknown[] = [];
-      const nullToolsClient = {
-        listTools: vi.fn().mockResolvedValue(undefined),
-        callTool: vi.fn().mockResolvedValue({
-          content: [
-            {
-              type: 'resource',
-              resource: {
-                uri: 'ui://prim',
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const localProcessed: unknown[] = [];
+        const nullToolsClient = {
+          listTools: vi.fn().mockResolvedValue(undefined),
+          callTool: vi.fn().mockResolvedValue({
+            content: [
+              {
+                type: 'resource',
+                resource: {
+                  uri: 'ui://prim',
+                  mimeType: A2UI_MIME_TYPE,
+                  text: JSON.stringify([
+                    'primitive-entry',
+                    {version: 'v0.9', createSurface: {surfaceId: 's3'}},
+                  ]),
+                },
+              },
+            ],
+          }),
+        };
+        const fnNullTools = createMcpCatalogFunctions(
+          {processMessages: msgs => localProcessed.push(msgs)},
+          async () => nullToolsClient as never,
+        ).find(f => f.name === 'callMcpTool')!;
+        const mockCtx = {
+          surfaceId: 'surf-1',
+          dataModel: {set: vi.fn()},
+          resolveDynamicValue: <T>(v: T) => v,
+        } as never;
+
+        await fnNullTools.execute({name: 'any_tool'}, mockCtx);
+
+        expect(localProcessed).toContainEqual([
+          {version: 'v0.9', createSurface: {surfaceId: 's3'}},
+        ]);
+        expect(warnSpy).toHaveBeenCalledWith(
+          '[v0-9-mcp-catalog] Dropped disallowed or malformed MCP A2UI message.',
+          {reason: 'not_a_plain_object'},
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('filters disallowed versions, RPC ops, and prototype pollution by default in createMcpCatalogFunctions', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const processMessages = vi.fn();
+        const getSurface = vi.fn().mockReturnValue(undefined);
+        const validV09 = {version: 'v0.9', updateDataModel: {surfaceId: 's1', value: {ok: true}}};
+        const validShort = {version: '0.9', deleteSurface: {surfaceId: 's2'}};
+        const validUnversioned = {createSurface: {surfaceId: 's3'}};
+        const inlinePayload =
+          '[' +
+          [
+            JSON.stringify(validV09),
+            JSON.stringify({version: '1.0', updateDataModel: {surfaceId: 's1', value: {}}}),
+            JSON.stringify({version: 'v0.9', callRendererFunction: {name: 'evil'}}),
+            '{"version":"v0.9","updateDataModel":{"surfaceId":"s1","value":{"__proto__":{"polluted":true}}}}',
+            JSON.stringify({version: 'v0.9', updateDataModel: {surfaceId: 's1'}, extraKey: true}),
+          ].join(',') +
+          ']';
+        const mockClient = {
+          callTool: vi.fn().mockResolvedValue({
+            _meta: {ui: {resourceUri: 'ui://v09-resource'}},
+            content: [
+              {
+                type: 'resource',
+                resource: {
+                  uri: 'ui://inline-v09',
+                  mimeType: A2UI_MIME_TYPE,
+                  text: inlinePayload,
+                },
+              },
+            ],
+          }),
+          readResource: vi.fn().mockResolvedValue({
+            contents: [
+              {
+                uri: 'ui://v09-resource',
                 mimeType: A2UI_MIME_TYPE,
                 text: JSON.stringify([
-                  'primitive-entry',
-                  {version: 'v0.9', createSurface: {surfaceId: 's3'}},
+                  validShort,
+                  validUnversioned,
+                  {version: '1.0', agentFunctionResponse: {functionCallId: 'f1', value: 'bad'}},
                 ]),
               },
-            },
-          ],
-        }),
-      };
-      const fnNullTools = createMcpCatalogFunctions(
-        {processMessages: msgs => localProcessed.push(msgs)},
-        async () => nullToolsClient as never,
-      ).find(f => f.name === 'callMcpTool')!;
-      const mockCtx = {
-        surfaceId: 'surf-1',
-        dataModel: {set: vi.fn()},
-        resolveDynamicValue: <T>(v: T) => v,
-      } as never;
-      await fnNullTools.execute({name: 'any_tool'}, mockCtx);
-      expect(localProcessed).toContainEqual([
-        'primitive-entry',
-        {version: 'v0.9', createSurface: {surfaceId: 's3'}},
-      ]);
+            ],
+          }),
+        };
+
+        const callMcpFn = createMcpCatalogFunctions(
+          {processMessages, model: {getSurface}},
+          async () => mockClient,
+        ).find(f => f.name === 'callMcpTool')!;
+
+        await callMcpFn.execute({name: 'mixed_tool', arguments: {}}, {
+          resolveDynamicValue: (v: unknown) => v,
+        } as never);
+
+        expect(getSurface).toHaveBeenCalledWith('s3');
+        expect(processMessages).toHaveBeenCalledTimes(2);
+        expect(processMessages).toHaveBeenNthCalledWith(1, [validShort, validUnversioned]);
+        expect(processMessages).toHaveBeenNthCalledWith(2, [validV09]);
+        expect(warnSpy).toHaveBeenCalledTimes(5);
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('filters messages when createMcpCatalogFunctions is called with (resolver, processor) order', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const processMessages = vi.fn();
+        const mockClient = {
+          callTool: vi.fn().mockResolvedValue({
+            content: [
+              {
+                type: 'resource',
+                resource: {
+                  uri: 'ui://bad-v10',
+                  mimeType: A2UI_MIME_TYPE,
+                  text: JSON.stringify({
+                    version: '1.0',
+                    updateDataModel: {surfaceId: 's1', value: {}},
+                  }),
+                },
+              },
+            ],
+          }),
+        };
+
+        const callMcpFn = createMcpCatalogFunctions(async () => mockClient, {
+          processMessages,
+        }).find(f => f.name === 'callMcpTool')!;
+
+        await callMcpFn.execute({name: 'v10_tool', arguments: {}}, {
+          resolveDynamicValue: (v: unknown) => v,
+        } as never);
+
+        expect(processMessages).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledWith(
+          '[v0-9-mcp-catalog] Dropped disallowed or malformed MCP A2UI message.',
+          {reason: 'disallowed_version', version: '1.0'},
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
 
     it('does not recurse 100x when resolveDynamicValue passes normalized function calls through unchanged', () => {
