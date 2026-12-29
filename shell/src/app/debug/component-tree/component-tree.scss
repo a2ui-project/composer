@@ -119,8 +119,8 @@ code {
     }
   }
 
-  &.missing .type,
-  &.cycle .type {
+  &.missing:not(.selected) .type,
+  &.cycle:not(.selected) .type {
     color: var(--mat-sys-error);
   }
 }
