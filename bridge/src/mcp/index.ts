@@ -45,9 +45,10 @@ export const DATA_FUNCTIONS: FunctionImplementation[] = [
 ];
 
 /**
- * Creates all functions defined in the MCP catalog, including `callMcpTool`
+ * Creates all functions defined in the A2UI v0.9 MCP catalog, including `callMcpTool`
  * and the data transformation functions.
- * Wraps `processor` with `createFilteredMcpProcessor` for v0.9 (`['v0.9', '0.9']`) by default.
+ * Always wraps `processor` with `createFilteredMcpProcessor` for v0.9 (`['v0.9', '0.9']`).
+ * For A2UI v1.0, use `createMcpFunctionsCatalog` (which filters for `['1.0']`).
  * Supports both `(processor, getMcpClientForTool)` and `(getMcpClientForTool, processor)` parameter orders.
  */
 export function createMcpCatalogFunctions(

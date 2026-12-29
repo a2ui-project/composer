@@ -18,7 +18,7 @@ import {Injectable, inject} from '@angular/core';
 import {BasicCatalog} from '@a2ui/angular/v0_9';
 import {Catalog, ComponentApi, FunctionImplementation} from '@a2ui/web_core/v0_9';
 // Keep importing `createMcpCatalogFunctions` from `a2ui-bridge` so v0.9 `createFilteredMcpProcessor`
-// filtering stays enforced by default; wrap the processor explicitly if migrating directly to
+// filtering stays enforced automatically; wrap the processor explicitly if migrating directly to
 // `@a2ui/mcp-catalog/v0_9`.
 import {a2uiBridge, createMcpCatalogFunctions} from 'a2ui-bridge';
 import {attachCatalogSchema} from '../../../shared/attach-catalog-schema.js';
