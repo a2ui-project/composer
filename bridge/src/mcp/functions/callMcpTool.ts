@@ -94,6 +94,10 @@ export const CallMcpToolApi: FunctionApiDefinition = {
  * Invokes the named MCP tool, processes any referenced or inline `application/a2ui+json`
  * resources through `processor`, and returns the raw `CallToolResult`.
  *
+ * Does not filter or validate decoded messages on its own; direct callers should wrap
+ * `processor` with `createFilteredMcpProcessor` (or use `createMcpCatalogFunctions` for
+ * v0.9 / `createMcpFunctionsCatalog` for v1.0).
+ *
  * @param getMcpClientForTool Callback that resolves the MCP client for a tool name.
  * @param processor Message processor that receives A2UI messages decoded from tool results.
  */
