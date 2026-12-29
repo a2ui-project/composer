@@ -1108,6 +1108,25 @@ describe('PropertyEditor Component', () => {
     expect(await harness.isDeleteArrayItemFocused('value', 0)).toBe(true);
   });
 
+  it('restores focus to the same index delete button when deleting a non-last array item', async () => {
+    fixture.componentInstance.componentChange.subscribe(updated => {
+      fixture.componentRef.setInput('component', updated);
+    });
+    fixture.componentRef.setInput('component', {
+      id: 'picker-1',
+      component: 'ChoicePicker',
+      options: [{label: 'Small', value: 's'}],
+      value: ['s', 'm', 'l'],
+    });
+    fixture.detectChanges();
+
+    await harness.deleteArrayItem('value', 0);
+    fixture.detectChanges();
+
+    expect(await harness.isDeleteArrayItemFocused('value', 0)).toBe(true);
+    expect(await harness.isDeleteArrayItemFocused('value', 1)).toBe(false);
+  });
+
   it('restores focus to the Add Entry button when deleting the only remaining array item', async () => {
     fixture.componentInstance.componentChange.subscribe(updated => {
       fixture.componentRef.setInput('component', updated);
